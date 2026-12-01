@@ -1,0 +1,441 @@
+name: release
+
+# One workflow owns the whole release: detect -> build -> push -> tag.
+#
+# Creating a tag with GITHUB_TOKEN does not trigger another workflow run, so the
+# daily job must build and tag in the same run. A tag pushed by a human still
+# starts this workflow; patch-level tags build incrementally from BASE_TAG,
+# minor/major tags rebuild from docker/Dockerfile.
+on:
+  schedule:
+    # 02:00 Asia/Shanghai. GitHub may delay scheduled runs during peak times.
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "auto: detect harness updates; patch: force incremental; full: rebuild from Dockerfile"
+        type: choice
+        options: [auto, patch, full]
+        default: auto
+      image_tag:
+        description: "Release tag override (vX.Y.Z); empty = compute the next one"
+        type: string
+        default: ""
+      dry_run:
+        description: "Plan + preflight only (no build, push or tag)"
+        type: boolean
+        default: true
+      push_image:
+        description: "Publish the final multi-arch tags"
+        type: boolean
+        default: false
+      with_ghidra:
+        description: "Include Ghidra in a full rebuild"
+        type: choice
+        options: ["1", "0"]
+        default: "1"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      next_tag: ${{ steps.plan.outputs.next_tag }}
+      base_tag: ${{ steps.plan.outputs.base_tag }}
+      pi: ${{ steps.plan.outputs.pi }}
+      codex: ${{ steps.plan.outputs.codex }}
+      dsh: ${{ steps.plan.outputs.dsh }}
+      changed: ${{ steps.plan.outputs.changed }}
+      reason: ${{ steps.plan.outputs.reason }}
+      go_version: ${{ steps.plan.outputs.go_version }}
+      pnpm_version: ${{ steps.plan.outputs.pnpm_version }}
+      rea_version: ${{ steps.plan.outputs.rea_version }}
+      craft_version: ${{ steps.plan.outputs.craft_version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      # Tags must live on main, never on a feature branch.
+      - name: Require main for dispatch
+        if: github.event_name == 'workflow_dispatch' && github.ref_name != 'main'
+        run: |
+          echo "::error::release dispatches must run from main (got ${GITHUB_REF_NAME})"
+          exit 1
+
+      - name: Ensure the tag is on main
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor "${GITHUB_REF_NAME}" origin/main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install planner deps
+        run: python3 -m pip install packaging
+
+      - id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ inputs.mode || 'auto' }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag || '' }}
+        run: python3 ./scripts/plan-release.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-plan
+          path: |
+            docker/versions.env
+            docker/MANIFEST.yaml
+          if-no-files-found: ignore
+
+  lint:
+    name: lint
+    needs: plan
+    if: needs.plan.outputs.mode != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: ShellCheck
+        run: shellcheck docker/*.sh scripts/*.sh
+
+      - name: Dockerfile check
+        run: |
+          set -euo pipefail
+          for platform in linux/amd64 linux/arm64; do
+            docker buildx build --check --platform "${platform}" \
+              --file docker/Dockerfile docker \
+              --build-arg GO_VERSION=1.27.4 \
+              --build-arg PI_VERSION=0.0.0 \
+              --build-arg CODEX_VERSION=0.0.0 \
+              --build-arg DSH_VERSION=0.0.0 \
+              --build-arg PNPM_VERSION=0.0.0 \
+              --build-arg REA_VERSION=0.0.0 \
+              --build-arg CRAFT_VERSION=0.0.0 \
+              --build-arg BASE_TAG=v0.0.0
+            docker buildx build --check --platform "${platform}" \
+              --file docker/Dockerfile.patch docker \
+              --build-arg BASE_IMAGE=ubuntu:24.04 \
+              --build-arg PI_VERSION=0.0.0 \
+              --build-arg CODEX_VERSION=0.0.0 \
+              --build-arg DSH_VERSION=0.0.0
+          done
+
+  preflight:
+    name: preflight
+    needs: plan
+    if: needs.plan.outputs.mode != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-plan
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Install preflight deps
+        run: python3 -m pip install --user pyyaml packaging
+
+      # Patch builds only need the npm pins + manifest consistency (~10s).
+      # Full builds keep the complete apt/python/assets gate.
+      - name: Preflight (harness scope)
+        if: needs.plan.outputs.mode == 'patch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/preflight.py --scope harness
+
+      - name: Preflight (full)
+        if: needs.plan.outputs.mode == 'full'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/preflight.py --arch both
+
+  build-patch:
+    name: build-patch-${{ matrix.arch }}
+    needs: [plan, lint, preflight]
+    if: |
+      needs.plan.outputs.mode == 'patch' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    env:
+      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/ctfer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-plan
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # FROM the last full tag: only the harness layer is new, so the image
+      # size stays constant and only the changed layer is uploaded.
+      - name: Build patch image (${{ matrix.arch }})
+        uses: docker/build-push-action@v7
+        with:
+          context: docker
+          file: docker/Dockerfile.patch
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:build-${{ github.run_id }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+            org.ctfer.base.tag=${{ needs.plan.outputs.base_tag }}
+            org.ctfer.harness.pi=${{ needs.plan.outputs.pi }}
+            org.ctfer.harness.codex=${{ needs.plan.outputs.codex }}
+            org.ctfer.harness.dsh=${{ needs.plan.outputs.dsh }}
+          build-args: |
+            BASE_IMAGE=${{ env.IMAGE_NAME }}:${{ needs.plan.outputs.base_tag }}
+            PI_VERSION=${{ needs.plan.outputs.pi }}
+            CODEX_VERSION=${{ needs.plan.outputs.codex }}
+            DSH_VERSION=${{ needs.plan.outputs.dsh }}
+          provenance: false
+          sbom: false
+
+  build-full:
+    name: build-full-${{ matrix.arch }}
+    needs: [plan, lint, preflight]
+    if: |
+      needs.plan.outputs.mode == 'full' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    env:
+      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/ctfer
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-plan
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build full image (${{ matrix.arch }})
+        uses: docker/build-push-action@v7
+        with:
+          context: docker
+          file: docker/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          push: true
+          tags: ${{ env.IMAGE_NAME }}:build-${{ github.run_id }}-${{ matrix.arch }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+            org.ctfer.release=full
+          build-args: |
+            GO_VERSION=${{ needs.plan.outputs.go_version }}
+            PI_VERSION=${{ needs.plan.outputs.pi }}
+            CODEX_VERSION=${{ needs.plan.outputs.codex }}
+            DSH_VERSION=${{ needs.plan.outputs.dsh }}
+            PNPM_VERSION=${{ needs.plan.outputs.pnpm_version }}
+            REA_VERSION=${{ needs.plan.outputs.rea_version }}
+            CRAFT_VERSION=${{ needs.plan.outputs.craft_version }}
+            BASE_TAG=${{ needs.plan.outputs.next_tag }}
+            WITH_GHIDRA=${{ inputs.with_ghidra || '1' }}
+            WITH_PLAYWRIGHT=1
+            WITH_JAVA=1
+            WITH_RUBY=1
+          cache-from: type=gha,scope=full-${{ matrix.arch }}
+          cache-to: type=gha,mode=min,scope=full-${{ matrix.arch }},ignore-error=true
+          provenance: false
+          sbom: false
+
+  smoke:
+    name: smoke-${{ matrix.arch }}
+    needs: [plan, build-patch, build-full]
+    if: |
+      always() && needs.plan.outputs.mode != 'none' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run) &&
+      (needs.build-patch.result == 'success' || needs.build-full.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/ctfer
+    steps:
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Smoke test (${{ matrix.arch }})
+        env:
+          PI_VERSION: ${{ needs.plan.outputs.pi }}
+          CODEX_VERSION: ${{ needs.plan.outputs.codex }}
+          DSH_VERSION: ${{ needs.plan.outputs.dsh }}
+        run: |
+          set -euo pipefail
+          image="${IMAGE_NAME}:build-${GITHUB_RUN_ID}-${{ matrix.arch }}"
+          docker pull "${image}"
+          docker image inspect "${image}" --format 'uncompressed size: {{.Size}} bytes'
+          docker run --rm "${image}" ctf-selftest
+          docker run --rm "${image}" /opt/ctf/verify-harness.sh
+          docker run --rm "${image}" bash -lc 'timeout 60 rea --help >/dev/null'
+          docker run --rm -e PI_VERSION="${PI_VERSION}" "${image}" \
+            bash -lc 'ctf-manifest show pi | grep -F "$PI_VERSION"'
+
+  publish:
+    name: publish-multiarch
+    needs: [plan, smoke]
+    if: |
+      needs.plan.outputs.mode != 'none' &&
+      needs.smoke.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || (inputs.push_image && !inputs.dry_run))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/ctfer
+    steps:
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Merge multi-arch manifest
+        env:
+          NEXT_TAG: ${{ needs.plan.outputs.next_tag }}
+        run: |
+          set -euo pipefail
+          base="${IMAGE_NAME}"
+          tag="${NEXT_TAG}"
+          version="${tag#v}"
+          major="${version%%.*}"
+          rest="${version#*.}"
+          minor="${rest%%.*}"
+          sha="${GITHUB_SHA:0:7}"
+
+          for t in "${tag}" "${version}" "${major}.${minor}" "${major}" "latest" "sha-${sha}"; do
+            echo "::group::merge ${base}:${t}"
+            docker buildx imagetools create -t "${base}:${t}" \
+              "${base}:build-${GITHUB_RUN_ID}-amd64" \
+              "${base}:build-${GITHUB_RUN_ID}-arm64"
+            docker buildx imagetools inspect "${base}:${t}"
+            echo "::endgroup::"
+          done
+
+  finalize:
+    name: finalize
+    needs: [plan, publish]
+    if: |
+      needs.plan.outputs.mode != 'none' &&
+      needs.publish.result == 'success' &&
+      (github.event_name != 'workflow_dispatch' || (inputs.push_image && !inputs.dry_run))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      NEXT_TAG: ${{ needs.plan.outputs.next_tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      # For schedule/dispatch the plan job generated the version bump. For a
+      # human tag push the tag's commit already records the harness versions, so
+      # only BASE_TAG is refreshed on main (and only for a full build).
+      - uses: actions/download-artifact@v4
+        if: github.event_name != 'push'
+        with:
+          name: release-plan
+
+      - name: Commit version bump and tag
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          mode="${{ needs.plan.outputs.mode }}"
+          if [ "${mode}" = "full" ]; then
+            sed -i "s|^BASE_TAG=.*|BASE_TAG=${NEXT_TAG}|" docker/versions.env
+          fi
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            if [ "${mode}" = "full" ]; then
+              git add docker/versions.env
+            fi
+          else
+            git add docker/versions.env docker/MANIFEST.yaml
+          fi
+
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${NEXT_TAG}"
+            git push origin HEAD:main
+          fi
+
+          if ! git rev-parse -q --verify "refs/tags/${NEXT_TAG}" >/dev/null; then
+            git tag -a "${NEXT_TAG}" -m "ctfer ${NEXT_TAG}"
+            git push origin "${NEXT_TAG}"
+          fi
+
+          gh release create "${NEXT_TAG}" --title "${NEXT_TAG}" --generate-notes || true

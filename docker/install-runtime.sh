@@ -10,12 +10,9 @@ WITH_PLAYWRIGHT="${WITH_PLAYWRIGHT:-1}"
 WITH_GHIDRA="${WITH_GHIDRA:-1}"
 WITH_REA="${WITH_REA:-1}"
 WITH_CRAFT="${WITH_CRAFT:-1}"
-PI_VERSION="${PI_VERSION:-1.5.2}"
-CODEX_VERSION="${CODEX_VERSION:-0.170.0}"
-DSH_VERSION="${DSH_VERSION:-0.2.2-rc.1}"
-PNPM_VERSION="${PNPM_VERSION:-12.21.0}"
-REA_VERSION="${REA_VERSION:-6.9.0}"
-CRAFT_VERSION="${CRAFT_VERSION:-0.6.1}"
+: "${PNPM_VERSION:?PNPM_VERSION is required (source docker/versions.env)}"
+: "${REA_VERSION:?REA_VERSION is required (source docker/versions.env)}"
+: "${CRAFT_VERSION:?CRAFT_VERSION is required (source docker/versions.env)}"
 
 warn() { printf 'WARN: %s\n' "$*" >&2; }
 log() { printf '\n==> %s\n' "$*"; }
@@ -236,14 +233,11 @@ if [ "$WITH_PLAYWRIGHT" = "1" ]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Agent harnesses: pi, Codex CLI, DeepSeek Harness, plus pnpm
+# pnpm (the three harnesses are installed by install-harness.sh, so the full
+# and patch build paths share exactly the same install command)
 # ---------------------------------------------------------------------------
-log "Agent harnesses"
-npm install -g --no-fund --no-audit --loglevel=error \
-  "@earendil-works/pi-coding-agent@${PI_VERSION}" \
-  "@openai/codex@${CODEX_VERSION}" \
-  "@deepseek-ai/dsh@${DSH_VERSION}" \
-  "pnpm@${PNPM_VERSION}"
+log "pnpm ${PNPM_VERSION}"
+npm install -g --no-fund --no-audit --loglevel=error "pnpm@${PNPM_VERSION}"
 
 # ---------------------------------------------------------------------------
 # Agent-native RE: REA (MCP server, dsh/pi/codex aware) + craft-anything CLI

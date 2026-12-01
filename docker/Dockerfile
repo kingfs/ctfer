@@ -15,7 +15,7 @@
 
 ARG UBUNTU_IMAGE=ubuntu:24.04
 ARG NODE_IMAGE=node:24-bookworm-slim
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION
 
 # ===========================================================================
 # 0) small shared base for network downloads
@@ -88,7 +88,8 @@ FROM download-base AS golang
 ARG TARGETARCH
 ARG GO_VERSION
 
-RUN case "${TARGETARCH}" in \
+RUN : "${GO_VERSION:?GO_VERSION is required (source docker/versions.env)}" \
+ && case "${TARGETARCH}" in \
       amd64) goarch=amd64 ;; \
       arm64) goarch=arm64 ;; \
       *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
@@ -147,12 +148,13 @@ ARG WITH_PLAYWRIGHT=1
 ARG WITH_GHIDRA=1
 ARG WITH_REA=1
 ARG WITH_CRAFT=1
-ARG PI_VERSION=1.5.2
-ARG CODEX_VERSION=0.170.0
-ARG DSH_VERSION=0.2.2-rc.1
-ARG PNPM_VERSION=12.21.0
-ARG REA_VERSION=6.9.0
-ARG CRAFT_VERSION=0.6.1
+ARG PI_VERSION
+ARG CODEX_VERSION
+ARG DSH_VERSION
+ARG PNPM_VERSION
+ARG REA_VERSION
+ARG CRAFT_VERSION
+ARG BASE_TAG
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
@@ -276,6 +278,7 @@ RUN rm -f /usr/local/bin/npm /usr/local/bin/npx \
 # --- agent CLIs, wrappers, Playwright, final cleanup -----------------------
 COPY TOOLS.md /opt/ctf/TOOLS.md
 COPY MANIFEST.yaml /opt/ctf/MANIFEST.yaml
+COPY versions.env /opt/ctf/versions.env
 COPY fingerprints.md /opt/ctf/fingerprints.md
 COPY playbooks.md /opt/ctf/playbooks.md
 COPY requirements-extra.txt /tmp/requirements-extra.txt
@@ -283,10 +286,20 @@ COPY ctf-manifest /usr/local/bin/ctf-manifest
 COPY runtime-AGENTS.md /opt/ctf/AGENTS.md
 COPY selftest.sh /opt/ctf/selftest.sh
 COPY entrypoint.sh /usr/local/bin/ctfer-entrypoint
+COPY install-harness.sh /usr/local/bin/install-harness.sh
 COPY install-runtime.sh /usr/local/bin/install-runtime.sh
+COPY verify-harness.sh /opt/ctf/verify-harness.sh
 
 RUN chmod 0755 /opt/ctf/selftest.sh /usr/local/bin/ctfer-entrypoint \
               /usr/local/bin/ctf-manifest /usr/local/bin/install-runtime.sh \
+              /usr/local/bin/install-harness.sh /opt/ctf/verify-harness.sh \
+ && : "${BASE_TAG:?BASE_TAG is required (source docker/versions.env)}" \
+ && sed -i "s|^BASE_TAG=.*|BASE_TAG=${BASE_TAG}|" /opt/ctf/versions.env \
+ && PI_VERSION="${PI_VERSION}" \
+    CODEX_VERSION="${CODEX_VERSION}" \
+    DSH_VERSION="${DSH_VERSION}" \
+    /usr/local/bin/install-harness.sh \
+ && rm -f /usr/local/bin/install-harness.sh \
  && TARGETARCH="${TARGETARCH}" \
     WITH_JAVA="${WITH_JAVA}" \
     WITH_RUBY="${WITH_RUBY}" \
@@ -294,14 +307,12 @@ RUN chmod 0755 /opt/ctf/selftest.sh /usr/local/bin/ctfer-entrypoint \
     WITH_GHIDRA="${WITH_GHIDRA}" \
     WITH_REA="${WITH_REA}" \
     WITH_CRAFT="${WITH_CRAFT}" \
-    PI_VERSION="${PI_VERSION}" \
-    CODEX_VERSION="${CODEX_VERSION}" \
-    DSH_VERSION="${DSH_VERSION}" \
     PNPM_VERSION="${PNPM_VERSION}" \
     REA_VERSION="${REA_VERSION}" \
     CRAFT_VERSION="${CRAFT_VERSION}" \
     /usr/local/bin/install-runtime.sh \
- && rm -f /usr/local/bin/install-runtime.sh
+ && rm -f /usr/local/bin/install-runtime.sh \
+ && /opt/ctf/verify-harness.sh
 
 WORKDIR /work
 RUN mkdir -p /work/handouts /work/.spill /root/.config

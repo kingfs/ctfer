@@ -75,22 +75,50 @@ ctf-manifest json | jq               # 机器可读 JSON
 
 ## 发布流程
 
+发布分两级，由 `.github/workflows/release.yml` **一个 workflow** 完成
+“检测 → 构建 → 推送 → 打 tag”。这样 `GITHUB_TOKEN` 创建的 tag 不会再次触发
+workflow，也不会出现“tag 打了但镜像没发”的半成品。
+
+### 1. 每日 harness patch（自动）
+
+每天 02:00（Asia/Shanghai）检查 npm registry 上 `pi` / `codex` / `dsh` 的
+`latest`。任意一个比 `docker/versions.env` 里的版本新，就：
+
+1. 把有更新的 harness 版本写入 `docker/versions.env` 和 `docker/MANIFEST.yaml`；
+2. 从 `BASE_TAG`（最近一次全量构建的 tag）出发，用 `docker/Dockerfile.patch`
+   只重装三个 harness；
+3. 在两个 native runner 上烟测；
+4. 推送 `vX.Y.(Z+1)` 多架构 manifest；
+5. 提交版本变更并打 tag。
+
+patch 镜像只多一个 harness 层，体积恒定，不会在旧 patch 上继续叠加。
+
+### 2. 手动全量（minor/major）
+
+需要刷新 apt/pip/npm/基础镜像等全部组件时，手动打一个 **minor/major** tag：
+
 ```bash
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
-GitHub Actions 会：
+`vX.Y.0` / `vX.0.0` 会走 `docker/Dockerfile` 从头构建（约 40 分钟/架构），
+成功后把 `BASE_TAG` 更新为该 tag。也可以从 Actions 页面
+`workflow_dispatch`：
 
-1. `lint`：ShellCheck 检查所有脚本；
-2. 构建 `linux/amd64` 与 `linux/arm64` 镜像（各自 native runner，BuildKit 层缓存）；
-3. 在 runner 内加载镜像并执行 `ctf-selftest`、Python 模块导入、Node/Go/Agent 版本检查；
-4. 推送以下 tag 到 Docker Hub：
-   - `v0.1.0`、`0.1.0`、`0.1`、`0`、`latest`
-   - `sha-<短 commit>`（每次构建都有）
+| 输入 | 说明 |
+|---|---|
+| `mode=full` | 从头构建；`image_tag` 留空则自动取下一个 minor tag |
+| `mode=patch` | 强制走增量；`image_tag` 可指定 patch tag |
+| `mode=auto` | 只检测，有更新才 patch |
+| `dry_run` | 默认 `true`，只 plan + preflight，不构建/推送 |
+| `push_image` | 勾选后才发布最终多架构 tag |
+| `with_ghidra` | 全量构建是否包含 Ghidra |
 
-也可以在 Actions 页面手动 `workflow_dispatch`：默认只构建 + 烟测、不推送；
-勾选 `push_image` 才会推送（tag 使用 `image_tag` 输入，默认 `test`）。
+> tag 必须打在 `main` 上；workflow 会校验 tag 是 `origin/main` 的祖先。
+> `BASE_TAG` 由全量发布成功后自动更新，patch 构建永远从它出发。
+
+推送的 tag 别名：`vX.Y.Z`、`X.Y.Z`、`X.Y`、`X`、`latest`、`sha-<短 commit>`。
 
 ### 仓库 Secrets
 
@@ -120,7 +148,7 @@ docker buildx build --platform linux/amd64 --load -t kingfs/ctfer:dev docker
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `GO_VERSION` | `1.27.4` | Go 官方 tarball 版本 |
+| `GO_VERSION` | 见 `docker/versions.env` | Go 官方 tarball 版本 |
 | `WITH_GHIDRA` | `1` | Ghidra headless（约 1 GB 级） |
 | `WITH_PLAYWRIGHT` | `1` | Playwright headless Chromium |
 | `WITH_JAVA` | `1` | Temurin JDK 25 + jadx/apktool/ysoserial/dex2jar |
@@ -132,8 +160,8 @@ docker buildx build --platform linux/amd64 --load -t kingfs/ctfer:dev docker
 | `WITH_REA` | `1` | REA 逆向 MCP 服务器（`rea-agents`，约 +180 MiB） |
 | `WITH_CRAFT` | `1` | Craft Anything CLI（约 +150–250 MB，早期 alpha） |
 | `WITH_OCR` | `1` | ddddocr + onnxruntime（验证码 OCR，失败不阻塞） |
-| `REA_VERSION` / `CRAFT_VERSION` | `6.9.0` / `0.6.1` | 两个 agent 逆向工具的钉版本 |
-| `PI_VERSION` / `CODEX_VERSION` / `DSH_VERSION` / `PNPM_VERSION` | 见 Dockerfile | agent harness / pnpm 版本 |
+| `REA_VERSION` / `CRAFT_VERSION` | 见 `docker/versions.env` | 两个 agent 逆向工具的钉版本 |
+| `PI_VERSION` / `CODEX_VERSION` / `DSH_VERSION` / `PNPM_VERSION` | 见 `docker/versions.env` | agent harness / pnpm 版本 |
 
 示例：不要 Ghidra，缩小体积：
 
@@ -161,14 +189,18 @@ CI 会打印镜像未压缩大小；Docker Hub 拉取时传输的是压缩层。
 
 ```text
 .
-├── .github/workflows/docker.yml   # tag -> 构建 -> 烟测 -> 推送
+├── .github/workflows/release.yml  # 检测 -> 构建 -> 烟测 -> 推送 -> 打 tag
 ├── AGENTS.md                      # 仓库维护 agent 指南
 ├── docker/
 │   ├── Dockerfile                 # 多阶段构建
+│   ├── Dockerfile.patch           # patch：FROM 全量 tag，只重装 harness
+│   ├── versions.env               # 钉版本唯一事实源（含 BASE_TAG）
 │   ├── MANIFEST.yaml              # 机器可读组件清单（source of truth）
 │   ├── ctf-manifest               # 清单查询 CLI（ctf-manifest）
 │   ├── install-assets.sh          # GitHub Releases / 数据文件 / 知识库
-│   ├── install-runtime.sh         # gem、wrapper、Playwright、agent CLI、rea
+│   ├── install-harness.sh         # pi / codex / dsh 安装（full + patch 共用）
+│   ├── install-runtime.sh         # gem、wrapper、Playwright、pnpm、rea
+│   ├── verify-harness.sh          # 断言镜像内 harness 版本
 │   ├── requirements-tools.txt     # Python CTF 工具链（核心）
 │   ├── requirements-extra.txt     # Python 扩展（chepy/fickling/web3/…，失败不阻塞）
 │   ├── ghidra-scripts/            # Ghidra 函数级 JSON 反编译脚本
@@ -178,8 +210,12 @@ CI 会打印镜像未压缩大小；Docker Hub 拉取时传输的是压缩层。
 │   ├── runtime-AGENTS.md          # 镜像内 agent 约定（/opt/ctf/AGENTS.md）
 │   ├── selftest.sh                # ctf-selftest
 │   └── entrypoint.sh
+├── docs/
+│   └── release-strategy.md        # 两级发布策略的可行性分析与设计
 ├── scripts/
 │   ├── build.sh                   # 本地构建封装
+│   ├── plan-release.py            # 版本检测 / 下一个 tag / 构建模式
+│   ├── preflight.py               # 构建前预检（full / harness scope）
 │   └── smoke-test.sh              # 本地烟测
 └── README.md
 ```

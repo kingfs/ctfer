@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1.7
+#
+# Incremental patch image.
+#
+# Starts from the last full image tag and only reinstalls the three agent
+# harnesses. This keeps the published image size constant (base + one harness
+# layer) instead of stacking one layer per patch. Used by the daily schedule and
+# by patch-level tag pushes; minor/major tags rebuild from Dockerfile instead.
+#
+# Build with:
+#   docker buildx build --platform linux/amd64 \
+#     --build-arg BASE_IMAGE=kingfs/ctfer:v1.2.3 \
+#     --build-arg PI_VERSION=... \
+#     --build-arg CODEX_VERSION=... \
+#     --build-arg DSH_VERSION=... \
+#     --file docker/Dockerfile.patch docker
+
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG PI_VERSION
+ARG CODEX_VERSION
+ARG DSH_VERSION
+
+COPY install-harness.sh /usr/local/bin/install-harness.sh
+COPY verify-harness.sh /opt/ctf/verify-harness.sh
+COPY versions.env /opt/ctf/versions.env
+
+RUN chmod 0755 /usr/local/bin/install-harness.sh /opt/ctf/verify-harness.sh \
+ && PI_VERSION="${PI_VERSION}" \
+    CODEX_VERSION="${CODEX_VERSION}" \
+    DSH_VERSION="${DSH_VERSION}" \
+    /usr/local/bin/install-harness.sh \
+ && rm -f /usr/local/bin/install-harness.sh
+
+# Keep the in-image catalog in sync with the versions just installed.
+COPY MANIFEST.yaml /opt/ctf/MANIFEST.yaml
+COPY TOOLS.md /opt/ctf/TOOLS.md
+
+RUN /opt/ctf/verify-harness.sh
+
+# Best effort: rea registers the harnesses during the full build. The binary
+# paths do not change, but rerunning setup keeps its config in sync.
+RUN if command -v rea >/dev/null 2>&1; then \
+      timeout 180 rea setup --agent dsh --agent pi --agent codex --yes \
+        </dev/null >/dev/null 2>&1 || true; \
+    fi
