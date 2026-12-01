@@ -415,6 +415,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # A human push to main during the run would make the planned version
+          # bump stale; fail instead of reverting newer changes.
+          if [ "${{ github.event_name }}" != "push" ] \
+             && [ "$(git rev-parse origin/main)" != "${GITHUB_SHA}" ]; then
+            echo "::error::main moved during the release; re-run the workflow"
+            exit 1
+          fi
+
           mode="${{ needs.plan.outputs.mode }}"
           if [ "${mode}" = "full" ]; then
             sed -i "s|^BASE_TAG=.*|BASE_TAG=${NEXT_TAG}|" docker/versions.env
