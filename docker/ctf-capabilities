@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Verify the ctfer manifest against the running image.
+
+The manifest is the source of truth for what the image *should* provide; this
+command reports what it *actually* provides, with a stable JSON shape that any
+agent can consume. It is intentionally dependency-light: PyYAML plus the
+standard library, no network.
+
+Usage:
+  ctf-capabilities                 human summary
+  ctf-capabilities --json          machine-readable report
+  ctf-capabilities --check         exit 1 if a required component is absent
+  ctf-capabilities --category pwn  one category, with command status
+  ctf-capabilities --manifest PATH use another manifest (tests / local runs)
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib.util
+import json
+import os
+import platform
+import shutil
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    import yaml
+except ImportError:  # pragma: no cover - the image always has PyYAML
+    print("ctf-capabilities: PyYAML is required", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def default_manifest() -> Path:
+    env = os.environ.get("CTF_MANIFEST")
+    if env:
+        return Path(env)
+    return Path("/opt/ctf/MANIFEST.yaml")
+
+
+def simple_command(raw: str) -> str:
+    return str(raw or "").strip().split()[0] if str(raw or "").strip() else ""
+
+
+def probe_component(component: dict) -> dict:
+    commands = []
+    seen = set()
+    for raw in component.get("commands") or []:
+        name = simple_command(raw)
+        if not name or name in seen:
+            continue
+        seen.add(name)
+        path = shutil.which(name)
+        commands.append({"raw": str(raw), "name": name, "ok": path is not None, "path": path})
+
+    modules = []
+    for raw in component.get("python_modules") or []:
+        name = str(raw or "").strip()
+        if not name:
+            continue
+        try:
+            ok = importlib.util.find_spec(name) is not None
+        except Exception:
+            ok = False
+        modules.append({"name": name, "ok": ok})
+
+    path_value = component.get("path")
+    path_ok = Path(path_value).exists() if path_value else None
+
+    checks = [item["ok"] for item in commands] + [item["ok"] for item in modules]
+    if path_ok is not None:
+        checks.append(path_ok)
+    available = any(checks) if checks else path_ok is not False
+    ok = all(checks) if checks else True
+    missing = [f"cmd:{item['name']}" for item in commands if not item["ok"]]
+    missing += [f"py:{item['name']}" for item in modules if not item["ok"]]
+    if path_ok is False:
+        missing.append(f"path:{path_value}")
+
+    return {
+        "name": component.get("name"),
+        "kind": component.get("kind"),
+        "optional": component.get("optional") is True,
+        "category": None,
+        "ok": ok,
+        "available": available,
+        "missing": missing,
+        "commands": commands,
+        "modules": modules,
+        "path": path_value,
+        "path_ok": path_ok,
+        "notes": component.get("notes"),
+    }
+
+
+def derived(capabilities: dict) -> dict:
+    """A few stable, cross-category truths agents ask about first."""
+    cmd = lambda name: bool(capabilities["commands"].get(name, {}).get("ok"))
+    mod = lambda name: bool(capabilities["modules"].get(name, {}).get("ok"))
+    item = lambda ok, via, blocker: {"ok": ok, "via": via, **({} if ok else {"blocker": blocker})}
+    return {
+        "web.browser": item(cmd("playwright"), ["playwright"], "missing web.browser: install playwright"),
+        "web.oob": item(cmd("interactsh-client"), ["interactsh-client"], "missing web.oob: install interactsh-client"),
+        "crypto.sage": item(cmd("sage"), ["sage"], "missing crypto.sage: build with WITH_SAGE=1"),
+        "crypto.lattice": item(mod("fpylll") or cmd("sage"), ["fpylll", "sage"], "missing crypto.lattice: install fpylll"),
+        "pwn.pwntools": item(mod("pwn"), ["pwntools"], "missing pwn.pwntools: install pwntools"),
+        "pwn.fuzz": item(cmd("afl-fuzz") and cmd("clang"), ["afl++", "clang"], "missing pwn.fuzz: install afl++ and clang"),
+        "rev.ghidra_json": item(cmd("decompile") or cmd("disassemble"), ["decompile", "disassemble"], "missing rev.ghidra_json: build with WITH_GHIDRA=1"),
+        "rev.wine": item(cmd("wine"), ["wine"], "missing rev.wine: build with wine (amd64)"),
+        "mobile.dynamic": item(cmd("frida") and cmd("adb"), ["frida", "adb"], "missing mobile.dynamic: build with WITH_MOBILE=1"),
+        "dotnet": item(cmd("monodis") or cmd("ilspycmd"), ["monodis", "ilspycmd"], "missing dotnet: build with WITH_DOTNET=1"),
+        "net.ad": item(cmd("nxc") or cmd("impacket-secretsdump") or cmd("enum4linux-ng"), ["nxc", "impacket", "enum4linux-ng"], "missing net.ad: install netexec or impacket"),
+    }
+
+
+def build_report(manifest: dict, manifest_path: Path) -> dict:
+    categories = manifest.get("categories") or {}
+    components = []
+    commands: dict[str, dict] = {}
+    modules: dict[str, dict] = {}
+    for category, body in categories.items():
+        for component in (body or {}).get("components") or []:
+            probed = probe_component(component)
+            probed["category"] = category
+            components.append(probed)
+            for item in probed["commands"]:
+                entry = commands.setdefault(item["name"], {
+                    "ok": item["ok"], "path": item["path"], "component": probed["name"],
+                    "category": category, "optional": probed["optional"],
+                })
+                if item["ok"]:
+                    entry.update({"ok": True, "path": item["path"]})
+            for item in probed["modules"]:
+                entry = modules.setdefault(item["name"], {
+                    "ok": item["ok"], "component": probed["name"],
+                    "category": category, "optional": probed["optional"],
+                })
+                if item["ok"]:
+                    entry["ok"] = True
+
+    required = [item for item in components if not item["optional"]]
+    optional = [item for item in components if item["optional"]]
+    report = {
+        "schema_version": 1,
+        "tool": "ctf-capabilities",
+        "image": manifest.get("image") or {},
+        "manifest": {
+            "path": str(manifest_path),
+            "version": manifest.get("manifest_version"),
+            "sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest() if manifest_path.exists() else None,
+            "component_count": len(components),
+        },
+        "platform": {
+            "system": platform.system(),
+            "machine": platform.machine(),
+            "python": platform.python_version(),
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+        },
+        "commands": dict(sorted(commands.items())),
+        "modules": dict(sorted(modules.items())),
+        "categories": {
+            key: {
+                "total": len((body or {}).get("components") or []),
+                "missing_required": [item["name"] for item in required if item["category"] == key and not item["available"]],
+                "partial_required": [item["name"] for item in required if item["category"] == key and item["available"] and not item["ok"]],
+                "missing_optional": [item["name"] for item in optional if item["category"] == key and not item["available"]],
+            }
+            for key, body in categories.items()
+        },
+        "missing_required": [item["name"] for item in required if not item["available"]],
+        "partial_required": [item["name"] for item in required if item["available"] and not item["ok"]],
+        "missing_optional": [item["name"] for item in optional if not item["available"]],
+        "components": components,
+    }
+    report["capabilities"] = derived(report)
+    report["healthy"] = not report["missing_required"]
+    return report
+
+
+def print_summary(report: dict) -> None:
+    image = report.get("image") or {}
+    print(f"ctfer capabilities — {image.get('name', '?')} ({', '.join(image.get('platforms', []))})")
+    print(f"manifest {report['manifest'].get('version', '?')} · {report['manifest'].get('component_count', 0)} components · {report['platform']['machine']}")
+    print(f"commands ok {sum(1 for item in report['commands'].values() if item['ok'])}/{len(report['commands'])}"
+          f" · modules ok {sum(1 for item in report['modules'].values() if item['ok'])}/{len(report['modules'])}")
+    print()
+    for category, summary in report["categories"].items():
+        flags = []
+        if summary["missing_required"]:
+            flags.append(f"missing {len(summary['missing_required'])}")
+        if summary["partial_required"]:
+            flags.append(f"partial {len(summary['partial_required'])}")
+        if summary["missing_optional"]:
+            flags.append(f"optional {len(summary['missing_optional'])}")
+        print(f"  {category:<10} {summary['total']:>3} components" + (f"  — {', '.join(flags)}" if flags else ""))
+    print()
+    if report["missing_required"]:
+        print("MISSING required: " + ", ".join(report["missing_required"]))
+    if report["partial_required"]:
+        print("PARTIAL required: " + ", ".join(report["partial_required"]))
+    if report["missing_optional"]:
+        print("optional absent: " + ", ".join(report["missing_optional"]))
+    print("capabilities:")
+    for name, item in report["capabilities"].items():
+        print(f"  {'ok  ' if item['ok'] else 'MISS'} {name:<18} {'/'.join(item['via'])}")
+
+
+def print_category(report: dict, category: str) -> None:
+    summary = report["categories"].get(category)
+    if not summary:
+        print(f"ctf-capabilities: unknown category '{category}'; available: {', '.join(report['categories'])}", file=sys.stderr)
+        raise SystemExit(2)
+    print(f"[{category}] {summary['total']} components")
+    for component in report["components"]:
+        if component["category"] != category:
+            continue
+        state = "ok" if component["ok"] else ("partial" if component["available"] else "MISS")
+        print(f"  {state:<7} {component['name']:<20} {', '.join(item['name'] for item in component['commands']) or '-'}")
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(add_help=True)
+    parser.add_argument("--json", action="store_true", help="machine-readable report")
+    parser.add_argument("--check", action="store_true", help="exit 1 when a required component is absent")
+    parser.add_argument("--category", help="show one category")
+    parser.add_argument("--manifest", type=Path, default=default_manifest())
+    args = parser.parse_args(argv)
+
+    if not args.manifest.is_file():
+        print(f"ctf-capabilities: manifest not found: {args.manifest}", file=sys.stderr)
+        return 2
+    try:
+        manifest = yaml.safe_load(args.manifest.read_text(encoding="utf-8")) or {}
+    except Exception as exc:  # noqa: BLE001 - report, do not traceback
+        print(f"ctf-capabilities: cannot parse {args.manifest}: {exc}", file=sys.stderr)
+        return 2
+
+    report = build_report(manifest, args.manifest)
+    if args.category:
+        print_category(report, args.category)
+    elif args.json:
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print_summary(report)
+    if args.check and not report["healthy"]:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

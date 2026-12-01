@@ -17,6 +17,9 @@ ctf-manifest search jwt              # search names, commands, descriptions
 ctf-manifest show gdb                # full manifest entry
 ctf-manifest commands ad             # command names as TSV
 ctf-manifest json                    # full JSON (pipe to jq)
+ctf-capabilities --json              # manifest verified at runtime (ok/path/blocker)
+ctf-playbooks list                   # playbook categories
+ctf-playbooks web                    # one category
 ```
 
 Categories: `base`, `harness`, `web`, `pwn`, `reverse`, `crypto`,
@@ -34,7 +37,7 @@ for command names, paths, Python modules and optional/absent tools.
 | `/opt/ctf/MANIFEST.yaml` | machine-readable component manifest (`ctf-manifest`) |
 | `/opt/ctf/TOOLS.md` | human-readable tool catalog (`ctf-tools`) |
 | `/opt/ctf/fingerprints.md` | product paths / default credentials (`ctf-fingerprints`) |
-| `/opt/ctf/playbooks.md` | per-category playbooks (`ctf-playbooks`) |
+| `/opt/ctf/playbooks/` | one order-of-operations playbook per category (`ctf-playbooks <category>`) |
 | `/opt/knowledge` | HackTricks, PayloadsAllTheThings, InternalAllTheThings (markdown) |
 | `/opt/seclists` | wordlists (`$SECLISTS`) |
 | `/opt/nuclei-templates` | nuclei templates (`$NUCLEI_TEMPLATES`) |
@@ -65,9 +68,10 @@ Search the knowledge bases with `rg` instead of guessing, e.g.
    platform, other teams, or infrastructure.
 6. **Never bake secrets into files.** API keys and flags belong in environment
    variables or the platform submission tool, not in `/work`.
-7. **Prefer the right tool.** Check `ctf-manifest`/`ctf-tools` and
-   `command -v` before downloading a replacement. Use `uv tool install`,
-   `pipx`, `npm -g`, or `go install` only when something is genuinely missing.
+7. **Prefer the right tool.** Check `ctf-manifest`/`ctf-capabilities`/`ctf-tools`
+   and `command -v` before downloading a replacement. The verified probe reports
+   the actual path and a named blocker. Use `uv tool install`, `pipx`, `npm -g`,
+   or `go install` only when something is genuinely missing.
 8. **Verify the flag before submitting.** Confirm it matches the announced
    format and that your script reproduces it from scratch; a flag that only
    appeared once is usually a mistake.

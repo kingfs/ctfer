@@ -34,6 +34,26 @@ on:
         type: choice
         options: ["1", "0"]
         default: "1"
+      with_dotnet:
+        description: "Optional: Mono/.NET tooling (monodis/ikdasm, ilspycmd)"
+        type: choice
+        options: ["0", "1"]
+        default: "0"
+      with_sage:
+        description: "Optional: SageMath via micromamba (very large, slow)"
+        type: choice
+        options: ["0", "1"]
+        default: "0"
+      with_mobile:
+        description: "Optional: Android dynamic tooling (adb/frida/objection)"
+        type: choice
+        options: ["0", "1"]
+        default: "0"
+      with_rust:
+        description: "Optional: rustc/cargo"
+        type: choice
+        options: ["0", "1"]
+        default: "0"
   push:
     tags:
       - "v*"
@@ -132,7 +152,11 @@ jobs:
               --build-arg PNPM_VERSION=0.0.0 \
               --build-arg REA_VERSION=0.0.0 \
               --build-arg CRAFT_VERSION=0.0.0 \
-              --build-arg BASE_TAG=v0.0.0
+              --build-arg BASE_TAG=v0.0.0 \
+              --build-arg WITH_DOTNET=0 \
+              --build-arg WITH_SAGE=0 \
+              --build-arg WITH_MOBILE=0 \
+              --build-arg WITH_RUST=0
             docker buildx build --check --platform "${platform}" \
               --file docker/Dockerfile.patch docker \
               --build-arg BASE_IMAGE=ubuntu:24.04 \
@@ -290,6 +314,10 @@ jobs:
             CRAFT_VERSION=${{ needs.plan.outputs.craft_version }}
             BASE_TAG=${{ needs.plan.outputs.next_tag }}
             WITH_GHIDRA=${{ inputs.with_ghidra || '1' }}
+            WITH_DOTNET=${{ inputs.with_dotnet || '0' }}
+            WITH_SAGE=${{ inputs.with_sage || '0' }}
+            WITH_MOBILE=${{ inputs.with_mobile || '0' }}
+            WITH_RUST=${{ inputs.with_rust || '0' }}
             WITH_PLAYWRIGHT=1
             WITH_JAVA=1
             WITH_RUBY=1

@@ -1,6 +1,6 @@
 schema_version: 1
 manifest_version: '1.0'
-updated: '2026-11-19'
+updated: '2026-12-01'
 image:
   name: kingfs/ctfer
   repository: https://github.com/kingfs/ctfer
@@ -55,13 +55,17 @@ image:
       WITH_RUBY: '1'
       WITH_SECLISTS: '1'
       WITH_NUCLEI_TEMPLATES: '1'
+      WITH_DOTNET: '0'
+      WITH_SAGE: '0'
+      WITH_MOBILE: '0'
+      WITH_RUST: '0'
 notes:
 - Multi-arch linux/amd64 + linux/arm64. amd64 is the full target; arm64 lacks the
   32-bit x86 chain (gcc-multilib, libc6-dev-i386, wine32) plus pwninit, kerbrute,
   craft-anything and stegseek, which are amd64-only upstream or by nature.
 - Third-party CLI versions follow the upstream latest release at build time; runtime and agent versions are pinned in the
   Dockerfile.
-- SageMath, Metasploit, GPU hashcat, and Windows RE suites are intentionally not included (size/licensing/drivers).
+- SageMath, .NET tooling, mobile dynamic tooling and Rust are opt-in build args (WITH_SAGE/WITH_DOTNET/WITH_MOBILE/WITH_RUST); Metasploit, GPU hashcat and Windows RE suites remain intentionally excluded (size/licensing/drivers).
 - No API keys, flags, or private tokens are baked into the image.
 - Tools marked optional may be absent in slim builds (WITH_* build args) or when an upstream download fails.
 categories:
@@ -151,6 +155,15 @@ categories:
       - gcc -m32
       - g++ -m32
       package: gcc-multilib g++-multilib libc6-dev-i386
+    - name: rust
+      kind: toolchain
+      description: Rust 编译链（可选；用于编译 Rust 利用/工具，不是分析 Rust 二进制的前置）。
+      commands:
+      - rustc
+      - cargo
+      package: rustc cargo
+      optional: true
+      notes: WITH_RUST=1 构建时安装；默认镜像不含。
     - name: shell-utils
       kind: suite
       description: 日常 shell/文件/远程操作工具。
@@ -715,6 +728,25 @@ categories:
       package: wine wine32:i386
       optional: true
       notes: 构建期需要 i386 架构；缺失时不影响核心自检。64 位 PE 直接用 `wine`。
+    - name: dotnet
+      kind: toolchain
+      description: .NET/Mono IL 反汇编与 C# 反编译（monodis/ikdasm，ilspycmd 可选）。
+      commands:
+      - monodis
+      - ikdasm
+      - ilspycmd
+      package: mono-devel mono-utils dotnet-sdk-8.0
+      optional: true
+      notes: WITH_DOTNET=1 构建时安装；mono-utils 始终提供 monodis/ikdasm，ilspycmd 失败时降级。
+    - name: mobile
+      kind: toolchain
+      description: Android 动态调试（adb + frida CLI + objection）。
+      commands:
+      - adb
+      - frida
+      - objection
+      optional: true
+      notes: WITH_MOBILE=1 构建时安装；静态 APK 分析用 jadx/apktool/androguard，不依赖此项。
     - name: ghidra-decompile
       kind: wrapper
       description: Ghidra headless 函数级反编译/反汇编，输出结构化 JSON（便于 agent 解析）。
@@ -752,6 +784,13 @@ categories:
       - cryptography
       - primefac
       - factordb
+    - name: sagemath
+      kind: cli
+      description: SageMath 代数/格/数论环境（可选，体积大）。
+      commands:
+      - sage
+      optional: true
+      notes: WITH_SAGE=1 通过 micromamba/conda-forge 安装；默认镜像不含，fpylll/flint/PARI 覆盖多数题。
     - name: pari-gp
       kind: cli
       description: PARI/GP 数论计算。
@@ -1302,10 +1341,11 @@ categories:
       - ctf-fingerprints
     - name: playbooks
       kind: data
-      description: 分题型作战手册（web/pwn/reverse/crypto/forensics/stego/AD/多阶段）。
-      path: /opt/ctf/playbooks.md
+      description: 分题型作战手册（web/pwn/reverse/crypto/forensics/stego/network/ad/misc/cloud/多阶段）。
+      path: /opt/ctf/playbooks
       commands:
       - ctf-playbooks
+      notes: 每个分类一个 markdown；`ctf-playbooks <category>` 读单篇，`ctf-playbooks` 读合并版。
   helpers:
     title: 镜像内发现与自检
     description: 查询组件、查看完整目录、验证工具链。
@@ -1317,6 +1357,15 @@ categories:
       - ctf-manifest
       path: /usr/local/bin/ctf-manifest
       use_when: 不确定某工具是否已安装、需要命令名或分类时
+    - name: ctf-capabilities
+      kind: wrapper
+      description: 按 manifest 逐项运行时验证命令/模块/路径，输出 JSON 与 derived capabilities。
+      commands:
+      - ctf-capabilities
+      path: /usr/local/bin/ctf-capabilities
+      use_when: 需要确认当前镜像实际能做什么，或 capability_probe 报缺口时
+      also_in:
+      - data
     - name: ctf-tools
       kind: wrapper
       description: 打印人类可读的完整工具目录（TOOLS.md）。

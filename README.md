@@ -59,15 +59,15 @@ ctf-manifest json | jq               # 机器可读 JSON
 | `harness` | `pi`、`codex`、`dsh`、`rea`（MCP 逆向） |
 | `web` | 目录/参数发现、注入、JWT、GraphQL、OOB、浏览器、源码审计、OCR |
 | `pwn` | 调试、ELF/ROP、符号执行、**AFL++ fuzz**、qemu、32 位编译 |
-| `reverse` | Ghidra（含 `decompile`/`disassemble` JSON）、rea、craft-anything、**wine**、jadx、apktool |
-| `crypto` | z3/sympy/gmpy2/fpylll、PARI/GP、RsaCtfTool、chepy、web3、hashcat/john |
+| `reverse` | Ghidra（含 `decompile`/`disassemble` JSON）、rea、craft-anything、**wine**、jadx、apktool；`.NET`（`WITH_DOTNET=1`） |
+| `crypto` | z3/sympy/gmpy2/fpylll、PARI/GP、RsaCtfTool、chepy、web3、hashcat/john；SageMath（`WITH_SAGE=1`） |
 | `forensics` | 流量（含 pcapfix 修复）、内存、磁盘、文档、固件 |
 | `stego` | 图片/音频/二维码隐写 |
 | `network` | 扫描、连接、hydra、FTP、SIP、VPN、代理、隧道 |
 | `ad` | impacket、nxc、bloodyAD、coercer、kerbrute、certipy、bloodhound、evil-winrm、PEASS |
 | `cloud` | kubectl、aws、mc（S3/MinIO） |
-| `data` | SecLists、rockyou、nuclei 模板、Playwright、**知识库、fingerprints、playbooks** |
-| `helpers` | `ctf-manifest`、`ctf-tools`、`ctf-selftest`、`ctf-fingerprints`、`ctf-playbooks` |
+| `data` | SecLists、rockyou、nuclei 模板、Playwright、**知识库、fingerprints、分类 playbooks** |
+| `helpers` | `ctf-manifest`、`ctf-capabilities`、`ctf-tools`、`ctf-selftest`、`ctf-fingerprints`、`ctf-playbooks` |
 
 > 说明：manifest 与 `ctf-manifest` 自 `v0.1.2` 起随镜像发布；更早的 `v0.1.1`
 > 只有 `ctf-tools` / `ctf-selftest`。不重建镜像时，也可以直接阅读仓库里的
@@ -114,6 +114,7 @@ git push origin v0.4.0
 | `dry_run` | 默认 `true`，只 plan + preflight，不构建/推送 |
 | `push_image` | 勾选后才发布最终多架构 tag |
 | `with_ghidra` | 全量构建是否包含 Ghidra |
+| `with_dotnet` / `with_sage` / `with_mobile` / `with_rust` | 全量构建的可选大工具链（默认 `0`） |
 
 > tag 必须打在 `main` 上；workflow 会校验 tag 是 `origin/main` 的祖先。
 > `BASE_TAG` 由全量发布成功后自动更新，patch 构建永远从它出发。
@@ -157,6 +158,10 @@ docker buildx build --platform linux/amd64 --load -t kingfs/ctfer:dev docker
 | `WITH_FULL_SECLISTS` | `0` | 完整 SecLists（很大，不建议） |
 | `WITH_NUCLEI_TEMPLATES` | `1` | nuclei 模板 |
 | `WITH_KNOWLEDGE` | `1` | HackTricks / PayloadsAllTheThings / InternalAllTheThings |
+| `WITH_DOTNET` | `0` | Mono/.NET：`monodis`/`ikdasm`，并尝试 `ilspycmd`（约 +300–600 MB） |
+| `WITH_SAGE` | `0` | SageMath（micromamba/conda-forge，约 +2 GB，构建很慢） |
+| `WITH_MOBILE` | `0` | Android 动态：`adb` + `frida` CLI + `objection` |
+| `WITH_RUST` | `0` | `rustc`/`cargo`（只影响编译 Rust，不影响分析） |
 | `WITH_REA` | `1` | REA 逆向 MCP 服务器（`rea-agents`，约 +180 MiB） |
 | `WITH_CRAFT` | `1` | Craft Anything CLI（约 +150–250 MB，早期 alpha） |
 | `WITH_OCR` | `1` | ddddocr + onnxruntime（验证码 OCR，失败不阻塞） |
@@ -166,9 +171,20 @@ docker buildx build --platform linux/amd64 --load -t kingfs/ctfer:dev docker
 示例：不要 Ghidra，缩小体积：
 
 ```bash
+# 精简：不要 Ghidra
 docker buildx build --platform linux/amd64 \
   --build-arg WITH_GHIDRA=0 -t kingfs/ctfer:slim docker
+
+# 大依赖全开（体积会显著增加）
+docker buildx build --platform linux/amd64 \
+  --build-arg WITH_DOTNET=1 --build-arg WITH_SAGE=1 \
+  --build-arg WITH_MOBILE=1 --build-arg WITH_RUST=1 \
+  -t kingfs/ctfer:full docker
 ```
+
+默认镜像保留多数 CTF 比赛需要的工具；`WITH_DOTNET`/`WITH_SAGE`/`WITH_MOBILE`/
+`WITH_RUST` 都不进默认档。构建后用 `ctf-capabilities --json` 查看本次构建实际
+具备的能力（含 `ok`/`path`/`blocker`）。
 
 ## 体积与缓存
 
@@ -197,6 +213,7 @@ CI 会打印镜像未压缩大小；Docker Hub 拉取时传输的是压缩层。
 │   ├── versions.env               # 钉版本唯一事实源（含 BASE_TAG）
 │   ├── MANIFEST.yaml              # 机器可读组件清单（source of truth）
 │   ├── ctf-manifest               # 清单查询 CLI（ctf-manifest）
+│   ├── ctf-capabilities           # 运行时能力验证（ctf-capabilities）
 │   ├── install-assets.sh          # GitHub Releases / 数据文件 / 知识库
 │   ├── install-harness.sh         # pi / codex / dsh 安装（full + patch 共用）
 │   ├── install-runtime.sh         # gem、wrapper、Playwright、pnpm、rea
@@ -205,7 +222,7 @@ CI 会打印镜像未压缩大小；Docker Hub 拉取时传输的是压缩层。
 │   ├── requirements-extra.txt     # Python 扩展（chepy/fickling/web3/…，失败不阻塞）
 │   ├── ghidra-scripts/            # Ghidra 函数级 JSON 反编译脚本
 │   ├── fingerprints.md            # 产品指纹/默认凭据（ctf-fingerprints）
-│   ├── playbooks.md               # 分题型作战手册（ctf-playbooks）
+│   ├── playbooks/                 # 分题型作战手册（ctf-playbooks <category>）
 │   ├── TOOLS.md                   # 镜像内工具目录（ctf-tools）
 │   ├── runtime-AGENTS.md          # 镜像内 agent 约定（/opt/ctf/AGENTS.md）
 │   ├── selftest.sh                # ctf-selftest
@@ -226,8 +243,9 @@ CI 会打印镜像未压缩大小；Docker Hub 拉取时传输的是压缩层。
   （`gcc-multilib`、`g++-multilib`、`libc6-dev-i386`、`wine32:i386`）以及上游仅发
   amd64 的 `pwninit`、`kerbrute`、`craft-anything`、`stegseek`；其余工具在 arm64
   上原生可用（Ghidra/JDK/jadx 是纯 Java，Go/Rust 工具上游有 arm64 资产）。
-- 不包含 SageMath、Metasploit、GPU hashcat、Windows RE 套件（体积/许可/驱动原因）。
-  需要时在容器内用 `uv` / `pipx` / `npm` / `go install` 临时安装。
+- 默认不包含 SageMath、.NET 工具链、移动端动态和 Rust；分别由
+  `WITH_SAGE=1` / `WITH_DOTNET=1` / `WITH_MOBILE=1` / `WITH_RUST=1` 选择性构建。
+  Metasploit、GPU hashcat、Windows RE 套件仍不包含（体积/许可/驱动原因）。
 - `wine`/`wine32` 依赖 i386 架构；若上游源缺少某个包，会在构建日志里 `WARN`，
   `ctf-selftest` 只把它列为 optional，不影响镜像可用性。
 - `rea`、`craft-anything-cli`、`nuclei-templates`、知识库、PEASS 等来自 GitHub Releases

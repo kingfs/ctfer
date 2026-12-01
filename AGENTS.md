@@ -12,8 +12,10 @@ publishes it to Docker Hub from GitHub Actions.
 | `docker/versions.env` | single source of pinned versions + `BASE_TAG` |
 | `docker/MANIFEST.yaml` | machine-readable component manifest (source of truth) |
 | `docker/ctf-manifest` | manifest query CLI (installed as `ctf-manifest`) |
+| `docker/ctf-capabilities` | runtime verification of the manifest (`ctf-capabilities`) |
 | `docker/TOOLS.md` | human-readable catalog (`ctf-tools`) |
 | `docker/runtime-AGENTS.md` | agent notes copied to `/opt/ctf/AGENTS.md` in the image |
+| `docker/playbooks/` | one order-of-operations playbook per category (`ctf-playbooks`) |
 | `docker/install-assets.sh` | GitHub Releases / Ghidra / JDK / wordlists |
 | `docker/install-harness.sh` | pi / codex / dsh install (shared by full + patch) |
 | `docker/install-runtime.sh` | gems, wrappers, Playwright, pnpm, rea |
@@ -95,4 +97,6 @@ but those files only reach the published image on the next tag.
 - Run `./scripts/preflight.py --arch both` before a full tag, or
   `./scripts/preflight.py --scope harness` before a patch tag: it checks package
   names, Python/npm versions, release assets and manifest drift.
+- Optional large toolchains are `WITH_DOTNET`, `WITH_SAGE`, `WITH_MOBILE` and
+  `WITH_RUST`; keep them off by default and test them with a manual CI run.
 - Prefer source-of-truth edits over duplicating package lists in docs.

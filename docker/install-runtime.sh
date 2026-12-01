@@ -10,6 +10,10 @@ WITH_PLAYWRIGHT="${WITH_PLAYWRIGHT:-1}"
 WITH_GHIDRA="${WITH_GHIDRA:-1}"
 WITH_REA="${WITH_REA:-1}"
 WITH_CRAFT="${WITH_CRAFT:-1}"
+WITH_DOTNET="${WITH_DOTNET:-0}"
+WITH_SAGE="${WITH_SAGE:-0}"
+WITH_MOBILE="${WITH_MOBILE:-0}"
+WITH_RUST="${WITH_RUST:-0}"
 : "${PNPM_VERSION:?PNPM_VERSION is required (source docker/versions.env)}"
 : "${REA_VERSION:?REA_VERSION is required (source docker/versions.env)}"
 : "${CRAFT_VERSION:?CRAFT_VERSION is required (source docker/versions.env)}"
@@ -26,6 +30,59 @@ fi
 # command as well.
 if [ -x /usr/bin/Singular ]; then
   ln -sf /usr/bin/Singular /usr/local/bin/singular
+fi
+
+# ---------------------------------------------------------------------------
+# Optional large toolchains (selective builds)
+# ---------------------------------------------------------------------------
+if [ "$WITH_DOTNET" = "1" ]; then
+  log ".NET tooling"
+  if command -v dotnet >/dev/null 2>&1; then
+    export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+    timeout 900 dotnet tool install --global ilspycmd \
+      || warn "ilspycmd install failed; monodis/ikdasm from mono-utils remain available"
+    if [ -x /root/.dotnet/tools/ilspycmd ]; then
+      ln -sf /root/.dotnet/tools/ilspycmd /usr/local/bin/ilspycmd
+    fi
+  else
+    warn "dotnet not found; .NET decompilation limited to mono-utils"
+  fi
+fi
+
+if [ "$WITH_MOBILE" = "1" ]; then
+  log "Mobile tooling (frida-tools + objection)"
+  # Keep these out of /opt/venv: frida-tools/objection can pin a frida version
+  # that would fight the core pwntools/angr stack.
+  uv tool install --python /usr/bin/python3 frida-tools \
+    || warn "frida-tools install failed"
+  uv tool install --python /usr/bin/python3 objection \
+    || warn "objection install failed; adb and jadx/apktool remain available"
+fi
+
+if [ "$WITH_SAGE" = "1" ]; then
+  log "SageMath (micromamba, best effort)"
+  case "$TARGETARCH" in
+    amd64) mamba_arch=linux-64 ;;
+    arm64) mamba_arch=linux-aarch64 ;;
+    *) mamba_arch="" ;;
+  esac
+  if [ -n "$mamba_arch" ]; then
+    sage_tmp="$(mktemp -d)"
+    if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 --max-time 300 \
+        "https://micro.mamba.pm/api/micromamba/${mamba_arch}/latest" \
+        | tar -xj -C "$sage_tmp" bin/micromamba 2>/dev/null; then
+      MAMBA_ROOT_PREFIX=/opt/mamba "$sage_tmp/bin/micromamba" create -y -p /opt/sage -c conda-forge sage \
+        || warn "SageMath environment creation failed"
+      if [ -x /opt/sage/bin/sage ]; then
+        ln -sf /opt/sage/bin/sage /usr/local/bin/sage
+      fi
+    else
+      warn "micromamba download failed; SageMath skipped"
+    fi
+    rm -rf "$sage_tmp" /opt/mamba/pkgs 2>/dev/null || true
+  else
+    warn "SageMath skipped on TARGETARCH=${TARGETARCH}"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -330,7 +387,31 @@ chmod 0755 /usr/local/bin/ctf-fingerprints
 
 cat >/usr/local/bin/ctf-playbooks <<'EOF'
 #!/bin/sh
-exec cat /opt/ctf/playbooks.md
+# ctf-playbooks [category|list|all]
+base=/opt/ctf/playbooks
+categories() {
+  ls -1 "$base" 2>/dev/null | grep -v '^README\.md$' | sed 's/\.md$//'
+}
+case "${1:-}" in
+  ""|all) exec cat /opt/ctf/playbooks.md ;;
+  list)
+    categories
+    ;;
+  -h|--help)
+    echo "usage: ctf-playbooks [category|list|all]"
+    echo "categories:"
+    categories | sed 's/^/  /'
+    ;;
+  *)
+    file="$base/$1.md"
+    if [ ! -f "$file" ]; then
+      echo "ctf-playbooks: unknown category '$1'" >&2
+      echo "available: $(categories | tr '\n' ' ')" >&2
+      exit 2
+    fi
+    exec cat "$file"
+    ;;
+esac
 EOF
 chmod 0755 /usr/local/bin/ctf-playbooks
 

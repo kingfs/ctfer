@@ -9,10 +9,11 @@ Environment:
 | nuclei templates | `$NUCLEI_TEMPLATES` (`/opt/nuclei-templates`) |
 | Playwright browsers | `$PLAYWRIGHT_BROWSERS_PATH` (`/opt/playwright`) |
 | knowledge bases | `/opt/knowledge` (HackTricks, PayloadsAllTheThings, InternalAllTheThings) |
+| playbooks | `/opt/ctf/playbooks/` (one file per category) |
 | Python | `/opt/venv/bin/python3` (first on `PATH`) |
 | Go | `/usr/local/go/bin/go` |
 | Ghidra | `$GHIDRA_HOME` (`/opt/ghidra`), also `$GHIDRA_INSTALL_DIR` |
-| helpers | `ctf-tools`, `ctf-manifest`, `ctf-selftest`, `ctf-fingerprints`, `ctf-playbooks` |
+| helpers | `ctf-tools`, `ctf-manifest`, `ctf-capabilities`, `ctf-selftest`, `ctf-fingerprints`, `ctf-playbooks` |
 
 The image runs as root and is a toolkit, not a security boundary. Use it only
 against authorized targets.
@@ -31,6 +32,7 @@ ctf-manifest search angr             # search names/commands/descriptions
 ctf-manifest show gdb                # full entry
 ctf-manifest commands web            # command names as TSV
 ctf-manifest json | jq               # machine-readable
+ctf-capabilities --json              # manifest verified at runtime (ok/path/blocker)
 ```
 
 Agents should query the manifest before installing a replacement tool.
@@ -114,6 +116,8 @@ API keys are **not** baked into the image. Pass them at runtime, e.g.
 | `disassemble <bin> [func]` | Ghidra function-level disassembly → JSON |
 | `rea` | agent-native RE over MCP (pseudocode, xrefs, call graphs) |
 | `craft-anything-cli` | pure-Rust RE engine (early alpha) |
+| `monodis`, `ikdasm` | .NET/Mono IL disassembly when built with `WITH_DOTNET=1` |
+| `adb`, `frida`, `objection` | Android dynamic tooling when built with `WITH_MOBILE=1` |
 | `wine` | run/debug Windows PE binaries (32- and 64-bit via wine/wine32) |
 | `jadx`, `apktool`, `dex2jar`, `apksigner`, `zipalign` | Java/APK decompile, rebuild, sign |
 | `androguard` | APK / Manifest / DEX analysis |
@@ -130,6 +134,7 @@ API keys are **not** baked into the image. Pass them at runtime, e.g.
 | `chepy` | CyberChef-style chained encode/decode/crypto operations |
 | `web3` | EVM / blockchain interaction |
 | `primefac`, `factordb-pycli`, `pycryptodome`, `pyjwt`, `cryptography` | primitives / helpers |
+| `sage` | SageMath when built with `WITH_SAGE=1` (micromamba/conda-forge) |
 | `openssl`, `xxd`, `bc` | encodings / inspection |
 | `hashcat`, `john` | hash cracking (CPU) |
 
@@ -173,7 +178,7 @@ API keys are **not** baked into the image. Pass them at runtime, e.g.
 | path | contents |
 |---|---|
 | `ctf-fingerprints` → `/opt/ctf/fingerprints.md` | product default paths, default credentials, leak files, cloud metadata |
-| `ctf-playbooks` → `/opt/ctf/playbooks.md` | per-category order-of-operations playbooks |
+| `ctf-playbooks` → `/opt/ctf/playbooks/` | one file per category; `ctf-playbooks <category>` or `ctf-playbooks list` |
 | `/opt/knowledge/hacktricks` | HackTricks (markdown, images stripped) |
 | `/opt/knowledge/PayloadsAllTheThings` | payload cheat sheets |
 | `/opt/knowledge/InternalAllTheThings` | internal/AD cheat sheets |
@@ -188,13 +193,16 @@ Search them with `rg`, e.g. `rg -i 'gopher' /opt/knowledge`.
 | `ctf-manifest` | query the machine-readable component manifest |
 | `ctf-selftest` | verify the toolchain |
 | `ctf-fingerprints` | print the fingerprint/default-credential notes |
-| `ctf-playbooks` | print the methodology playbooks |
+| `ctf-capabilities` | verify the manifest against the running image; JSON for agents |
+| `ctf-playbooks` | print all playbooks, or one category with `ctf-playbooks web` |
 | `gdb-gef` | GDB + GEF |
 | `ghidra-headless` | Ghidra `analyzeHeadless` |
 | `decompile`, `disassemble` | Ghidra function-level JSON wrappers |
 | `RsaCtfTool` | RSA attack CLI |
 | `xsstrike`, `ssrfmap`, `sstimap`, `jwt_tool`, `commix`, `enum4linux-ng`, `graphw00f`, `phpggc` | tool wrappers |
 
-SageMath, Metasploit and GPU hashcat are intentionally **not** included (size /
-licensing / drivers). Install them on demand with `uv`, `pipx`, `npm` or
-`go install` if a challenge needs them.
+Large optional toolchains are **off by default** and selected at build time:
+`WITH_DOTNET=1` (Mono/.NET), `WITH_SAGE=1` (SageMath via micromamba),
+`WITH_MOBILE=1` (adb/frida/objection), `WITH_RUST=1` (rustc/cargo).
+Metasploit, GPU hashcat and Windows RE suites remain intentionally excluded
+(size / licensing / drivers).
