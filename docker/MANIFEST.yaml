@@ -252,7 +252,7 @@ categories:
     - name: pi
       kind: harness
       description: Pi 极简可扩展 agent harness。
-      version: 1.5.2
+      version: 1.7.0
       commands:
       - pi
       package: '@earendil-works/pi-coding-agent'
@@ -260,7 +260,7 @@ categories:
     - name: codex
       kind: harness
       description: OpenAI Codex CLI。
-      version: 0.170.0
+      version: 0.172.0
       commands:
       - codex
       package: '@openai/codex'
@@ -268,7 +268,7 @@ categories:
     - name: dsh
       kind: harness
       description: DeepSeek Harness CLI，也提供 Web UI。
-      version: 0.2.2-rc.1
+      version: 0.2.2-rc.5
       commands:
       - dsh
       package: '@deepseek-ai/dsh'
