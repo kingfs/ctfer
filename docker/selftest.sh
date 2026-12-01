@@ -35,7 +35,7 @@ for t in python3 pip node npm pnpm bun go \
          afl-fuzz clang lld rlwrap hydra pcapfix lftp \
          svmap protoc htpasswd redis-server valgrind \
          pi codex dsh uv pipx semgrep mitmdump dirsearch \
-         ctf-tools ctf-manifest ctf-fingerprints ctf-playbooks; do
+         ctf-tools ctf-manifest ctf-capabilities ctf-fingerprints ctf-playbooks; do
   need "$t"
 done
 
@@ -43,6 +43,13 @@ if [ -f /opt/ctf/MANIFEST.yaml ] && ctf-manifest >/dev/null 2>&1; then
   printf 'ok   /opt/ctf/MANIFEST.yaml (parsed by ctf-manifest)\n'
 else
   echo 'MISS /opt/ctf/MANIFEST.yaml or ctf-manifest failed to parse it'
+  missing=1
+fi
+
+if command -v ctf-capabilities >/dev/null 2>&1 && ctf-capabilities --json >/tmp/ctf-capabilities.json 2>/dev/null; then
+  printf 'ok   ctf-capabilities --json (%s bytes)\n' "$(wc -c </tmp/ctf-capabilities.json)"
+else
+  echo 'MISS ctf-capabilities --json failed'
   missing=1
 fi
 
@@ -150,7 +157,8 @@ for t in kubectl aws ligolo-agent ligolo-proxy suo5 stegseek \
          wine pwninit apksigner zipalign ftp \
          interactsh-client mc gitleaks kerbrute linpeas.sh \
          netexec bloodyAD coercer ast-grep js-beautify sshuttle \
-         rea rea-agents craft-anything-cli jdwp-shellifier; do
+         rea rea-agents craft-anything-cli jdwp-shellifier \
+         monodis ikdasm ilspycmd sage frida adb objection rustc cargo; do
   optional "$t"
 done
 
@@ -180,6 +188,12 @@ fi
 
 echo "== data assets =="
 for f in /opt/ctf/MANIFEST.yaml /opt/ctf/TOOLS.md /opt/ctf/fingerprints.md /opt/ctf/playbooks.md; do
+  if [ -f "$f" ]; then printf 'ok   %s\n' "$f"; else
+    printf 'MISS %s\n' "$f"; missing=1
+  fi
+done
+for f in /opt/ctf/playbooks/README.md /opt/ctf/playbooks/web.md /opt/ctf/playbooks/pwn.md \
+         /opt/ctf/playbooks/network.md /opt/ctf/playbooks/ad.md; do
   if [ -f "$f" ]; then printf 'ok   %s\n' "$f"; else
     printf 'MISS %s\n' "$f"; missing=1
   fi

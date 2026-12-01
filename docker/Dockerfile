@@ -153,12 +153,17 @@ ARG DSH_VERSION=0.2.2-rc.1
 ARG PNPM_VERSION=12.21.0
 ARG REA_VERSION=6.9.0
 ARG CRAFT_VERSION=0.6.1
+# Optional large toolchains: off by default so the default image stays focused.
+ARG WITH_DOTNET=0
+ARG WITH_SAGE=0
+ARG WITH_MOBILE=0
+ARG WITH_RUST=0
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
     TZ=UTC \
     DEBIAN_FRONTEND=noninteractive \
-    PATH=/opt/venv/bin:/opt/jdk-25/bin:/usr/local/go/bin:/root/go/bin:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin \
+    PATH=/opt/venv/bin:/opt/jdk-25/bin:/usr/local/go/bin:/root/go/bin:/root/.dotnet/tools:/usr/local/bin:/usr/bin:/usr/sbin:/bin:/sbin \
     GOROOT=/usr/local/go \
     GOPATH=/root/go \
     GOMODCACHE=/root/go/pkg/mod \
@@ -178,6 +183,8 @@ ENV LANG=C.UTF-8 \
     UV_TOOL_DIR=/opt/uv-tools \
     UV_TOOL_BIN_DIR=/usr/local/bin \
     SEMGREP_ENABLE_VERSION_CHECK=0 \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
     NPM_CONFIG_FUND=false \
     NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
@@ -251,6 +258,37 @@ RUN apt-get update \
            /usr/share/locale/* /tmp/* /var/tmp/* \
  && mkdir -p /usr/share/man/man1 /usr/share/man/man8 /usr/share/doc
 
+# --- optional large toolchains ---------------------------------------------
+# Kept in one conditional layer: a default build does not pay for them, and a
+# missing mirror package must not fail the core image.
+RUN set -eu; \
+    optional=0; \
+    [ "$WITH_DOTNET" = "1" ] && optional=1; \
+    [ "$WITH_MOBILE" = "1" ] && optional=1; \
+    [ "$WITH_RUST" = "1" ] && optional=1; \
+    if [ "$optional" = "1" ]; then \
+      apt-get update; \
+      if [ "$WITH_DOTNET" = "1" ]; then \
+        apt-get install -y --no-install-recommends mono-devel mono-utils \
+          || echo "WARN: mono packages unavailable" >&2; \
+        apt-get install -y --no-install-recommends dotnet-sdk-8.0 \
+          || echo "WARN: dotnet-sdk-8.0 unavailable; monodis/ikdasm only" >&2; \
+      fi; \
+      if [ "$WITH_MOBILE" = "1" ]; then \
+        apt-get install -y --no-install-recommends adb \
+          || echo "WARN: adb unavailable" >&2; \
+      fi; \
+      if [ "$WITH_RUST" = "1" ]; then \
+        apt-get install -y --no-install-recommends rustc cargo \
+          || echo "WARN: rustc/cargo unavailable" >&2; \
+      fi; \
+      dpkg --configure -a || true; \
+      rm -rf /var/lib/apt/lists/* /var/cache/apt/* \
+             /usr/share/doc/* /usr/share/man/* /usr/share/info/* \
+             /usr/share/locale/* /tmp/* /var/tmp/*; \
+      mkdir -p /usr/share/man/man1 /usr/share/man/man8 /usr/share/doc; \
+    fi
+
 # --- copied runtimes and assets -------------------------------------------
 COPY --from=python /opt/venv /opt/venv
 COPY --from=golang /usr/local/go /usr/local/go
@@ -277,16 +315,23 @@ RUN rm -f /usr/local/bin/npm /usr/local/bin/npx \
 COPY TOOLS.md /opt/ctf/TOOLS.md
 COPY MANIFEST.yaml /opt/ctf/MANIFEST.yaml
 COPY fingerprints.md /opt/ctf/fingerprints.md
-COPY playbooks.md /opt/ctf/playbooks.md
+COPY playbooks/ /opt/ctf/playbooks/
 COPY requirements-extra.txt /tmp/requirements-extra.txt
 COPY ctf-manifest /usr/local/bin/ctf-manifest
+COPY ctf-capabilities /usr/local/bin/ctf-capabilities
 COPY runtime-AGENTS.md /opt/ctf/AGENTS.md
 COPY selftest.sh /opt/ctf/selftest.sh
 COPY entrypoint.sh /usr/local/bin/ctfer-entrypoint
 COPY install-runtime.sh /usr/local/bin/install-runtime.sh
 
 RUN chmod 0755 /opt/ctf/selftest.sh /usr/local/bin/ctfer-entrypoint \
-              /usr/local/bin/ctf-manifest /usr/local/bin/install-runtime.sh \
+              /usr/local/bin/ctf-manifest /usr/local/bin/ctf-capabilities \
+              /usr/local/bin/install-runtime.sh \
+ && { cat /opt/ctf/playbooks/README.md; \
+      for f in /opt/ctf/playbooks/*.md; do \
+        case "$f" in */README.md) continue;; esac; \
+        printf '\n\n## %s\n\n' "$(basename "$f" .md)"; cat "$f"; \
+      done; } > /opt/ctf/playbooks.md \
  && TARGETARCH="${TARGETARCH}" \
     WITH_JAVA="${WITH_JAVA}" \
     WITH_RUBY="${WITH_RUBY}" \
@@ -294,6 +339,10 @@ RUN chmod 0755 /opt/ctf/selftest.sh /usr/local/bin/ctfer-entrypoint \
     WITH_GHIDRA="${WITH_GHIDRA}" \
     WITH_REA="${WITH_REA}" \
     WITH_CRAFT="${WITH_CRAFT}" \
+    WITH_DOTNET="${WITH_DOTNET}" \
+    WITH_SAGE="${WITH_SAGE}" \
+    WITH_MOBILE="${WITH_MOBILE}" \
+    WITH_RUST="${WITH_RUST}" \
     PI_VERSION="${PI_VERSION}" \
     CODEX_VERSION="${CODEX_VERSION}" \
     DSH_VERSION="${DSH_VERSION}" \

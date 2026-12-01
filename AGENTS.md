@@ -10,8 +10,10 @@ publishes it to Docker Hub from GitHub Actions.
 | `docker/Dockerfile` | multi-stage image build |
 | `docker/MANIFEST.yaml` | machine-readable component manifest (source of truth) |
 | `docker/ctf-manifest` | manifest query CLI (installed as `ctf-manifest`) |
+| `docker/ctf-capabilities` | runtime verification of the manifest (`ctf-capabilities`) |
 | `docker/TOOLS.md` | human-readable catalog (`ctf-tools`) |
 | `docker/runtime-AGENTS.md` | agent notes copied to `/opt/ctf/AGENTS.md` in the image |
+| `docker/playbooks/` | one order-of-operations playbook per category (`ctf-playbooks`) |
 | `docker/install-assets.sh` | GitHub Releases / Ghidra / JDK / wordlists |
 | `docker/install-runtime.sh` | gems, wrappers, Playwright, agent CLIs |
 | `docker/selftest.sh` | `ctf-selftest` |
@@ -75,4 +77,6 @@ but those files only reach the published image on the next tag.
   architecture-specific pieces on `${TARGETARCH}`.
 - Run `./scripts/preflight.py --arch both` before tagging: it checks package
   names, Python/npm versions, release assets and manifest drift in ~2 minutes.
+- Optional large toolchains are `WITH_DOTNET`, `WITH_SAGE`, `WITH_MOBILE` and
+  `WITH_RUST`; keep them off by default and test them with a manual CI run.
 - Prefer source-of-truth edits over duplicating package lists in docs.

@@ -21,6 +21,34 @@ on:
           - "1"
           - "0"
         default: "1"
+      with_dotnet:
+        description: "Optional: Mono/.NET tooling (monodis/ikdasm, ilspycmd)"
+        type: choice
+        options:
+          - "0"
+          - "1"
+        default: "0"
+      with_sage:
+        description: "Optional: SageMath via micromamba (very large, slow)"
+        type: choice
+        options:
+          - "0"
+          - "1"
+        default: "0"
+      with_mobile:
+        description: "Optional: Android dynamic tooling (adb/frida/objection)"
+        type: choice
+        options:
+          - "0"
+          - "1"
+        default: "0"
+      with_rust:
+        description: "Optional: rustc/cargo"
+        type: choice
+        options:
+          - "0"
+          - "1"
+        default: "0"
 
 permissions:
   contents: read
@@ -128,6 +156,10 @@ jobs:
             WITH_PLAYWRIGHT=1
             WITH_JAVA=1
             WITH_RUBY=1
+            WITH_DOTNET=${{ inputs.with_dotnet || '0' }}
+            WITH_SAGE=${{ inputs.with_sage || '0' }}
+            WITH_MOBILE=${{ inputs.with_mobile || '0' }}
+            WITH_RUST=${{ inputs.with_rust || '0' }}
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }},ignore-error=true
           provenance: false
