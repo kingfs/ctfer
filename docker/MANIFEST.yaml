@@ -239,7 +239,7 @@ categories:
     - name: pi
       kind: harness
       description: Pi 极简可扩展 agent harness。
-      version: 1.7.0
+      version: 1.8.0
       commands:
       - pi
       package: '@earendil-works/pi-coding-agent'
@@ -247,7 +247,7 @@ categories:
     - name: codex
       kind: harness
       description: OpenAI Codex CLI。
-      version: 0.172.0
+      version: 0.173.0
       commands:
       - codex
       package: '@openai/codex'
