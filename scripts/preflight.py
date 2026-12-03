@@ -7,7 +7,7 @@ a 40-minute CI run:
   1. every apt package name exists in the Ubuntu noble index (amd64, and arm64
      on request, so multi-arch breakage shows up before a tag)
   2. every Python requirement set actually resolves
-  3. every npm package/version exists
+  3. every npm package/version pinned in MANIFEST.yaml exists
   4. every GitHub release asset pattern still matches an upstream asset, per arch
   5. selftest tokens are covered by the manifest
 
@@ -214,60 +214,57 @@ def check_python() -> None:
             ok(f"python requirements ({label}) resolve")
 
 
-def versions_env() -> dict[str, str]:
-    """Parse docker/versions.env (the single source of pinned versions)."""
-    data: dict[str, str] = {}
-    for line in (DOCKER / "versions.env").read_text().splitlines():
-        line = line.split("#", 1)[0].strip()
-        if "=" in line:
-            key, value = line.split("=", 1)
-            data[key.strip()] = value.strip()
-    return data
+def manifest_components() -> dict[str, dict]:
+    """component name -> manifest entry (MANIFEST.yaml is the only pin source)."""
+    try:
+        import yaml  # noqa: PLC0415
+    except ImportError:
+        fail("PyYAML is required for the manifest checks (pip install pyyaml)")
+        return {}
+    data = yaml.safe_load((DOCKER / "MANIFEST.yaml").read_text())
+    components: dict[str, dict] = {}
+    for body in (data.get("categories") or {}).values():
+        for component in body.get("components") or []:
+            name = component.get("name")
+            if name:
+                components[str(name)] = component
+    return components
 
 
-def check_versions_env() -> None:
-    print("\n== versions.env ==")
-    required = (
-        "BASE_TAG",
-        "PI_VERSION",
-        "CODEX_VERSION",
-        "DSH_VERSION",
-        "PNPM_VERSION",
-        "REA_VERSION",
-        "CRAFT_VERSION",
-        "GO_VERSION",
-    )
-    versions = versions_env()
-    missing = [key for key in required if not versions.get(key)]
+def check_manifest_pins() -> None:
+    print("\n== manifest pins ==")
+    components = manifest_components()
+    required = ("pi", "codex", "dsh", "pnpm", "rea", "craft-anything", "go")
+    missing = [
+        name
+        for name in required
+        if not str(components.get(name, {}).get("version", "")).strip()
+    ]
     if missing:
-        fail(f"versions.env is missing: {', '.join(missing)}")
+        fail(f"MANIFEST.yaml has no pinned version for: {', '.join(missing)}")
     else:
-        ok(f"all {len(required)} pinned versions are present")
+        ok(f"all {len(required)} release components are pinned")
 
 
-def check_npm(scope: str) -> None:
+def check_npm() -> None:
     print("\n== npm packages ==")
-    versions = versions_env()
-    pi = versions.get("PI_VERSION", "")
-    codex = versions.get("CODEX_VERSION", "")
-    dsh = versions.get("DSH_VERSION", "")
-    if not (pi and codex and dsh):
-        fail("versions.env is missing one or more harness versions")
-        return
-    specs = {
-        f"@earendil-works/pi-coding-agent@{pi}",
-        f"@openai/codex@{codex}",
-        f"@deepseek-ai/dsh@{dsh}",
-    }
-    if scope == "full":
-        pnpm = versions.get("PNPM_VERSION", "")
-        rea = versions.get("REA_VERSION", "")
-        if not (pnpm and rea):
-            fail("versions.env is missing pnpm/rea versions")
+    components = manifest_components()
+    specs: set[str] = set()
+    for name in ("pi", "codex", "dsh"):
+        component = components.get(name) or {}
+        package = str(component.get("package", ""))
+        version = str(component.get("version", ""))
+        if not (package and version):
+            fail(f"MANIFEST.yaml {name}: missing package/version")
             return
-        specs.add(f"pnpm@{pnpm}")
-        specs.add(f"rea-agents@{rea}")
-        specs.add("@ast-grep/cli")
+        specs.add(f"{package}@{version}")
+    for name, package in (("pnpm", "pnpm"), ("rea", "rea-agents")):
+        version = str((components.get(name) or {}).get("version", ""))
+        if not version:
+            fail(f"MANIFEST.yaml {name}: missing version")
+            return
+        specs.add(f"{package}@{version}")
+    specs.add("@ast-grep/cli")
 
     env = dict(os.environ, npm_config_cache="/tmp/preflight-npm-cache", npm_config_fund="false")
     for spec in sorted(specs):
@@ -276,38 +273,6 @@ def check_npm(scope: str) -> None:
             fail(f"npm package not found: {spec}")
         else:
             ok(f"npm {spec}")
-
-
-def check_manifest_versions() -> None:
-    print("\n== manifest / versions.env consistency ==")
-    try:
-        import yaml  # noqa: PLC0415
-    except ImportError:
-        fail("PyYAML is required for the manifest check (pip install pyyaml)")
-        return
-
-    versions = versions_env()
-    manifest = yaml.safe_load((DOCKER / "MANIFEST.yaml").read_text())
-    targets = {"pi", "codex", "dsh", "rea", "craft-anything"}
-    found: dict[str, str] = {}
-    for body in manifest["categories"].values():
-        for comp in body["components"]:
-            if comp.get("name") in targets:
-                found[comp["name"]] = str(comp.get("version", ""))
-
-    expected = {
-        "pi": versions.get("PI_VERSION", ""),
-        "codex": versions.get("CODEX_VERSION", ""),
-        "dsh": versions.get("DSH_VERSION", ""),
-        "rea": versions.get("REA_VERSION", ""),
-        "craft-anything": versions.get("CRAFT_VERSION", ""),
-    }
-    for name, want in expected.items():
-        got = found.get(name)
-        if got != want:
-            fail(f"{name}: MANIFEST.yaml version {got!r} != versions.env {want!r}")
-        else:
-            ok(f"{name} {got}")
 
 
 ASSET_RE = re.compile(
@@ -402,8 +367,6 @@ def check_dockerfile_args() -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arch", choices=("amd64", "arm64", "both"), default="amd64")
-    ap.add_argument("--scope", choices=("full", "harness"), default="full",
-                    help="harness: only npm pins + manifest consistency (patch builds)")
     ap.add_argument("--strict-arm64", action="store_true",
                     help="treat missing arm64 packages as failures")
     args = ap.parse_args()
@@ -411,18 +374,15 @@ def main() -> int:
     arches = ["amd64"] if args.arch == "amd64" else (
         ["arm64"] if args.arch == "arm64" else ["amd64", "arm64"]
     )
-    print(f"preflight for {ROOT} (arch: {', '.join(arches)}, scope: {args.scope})")
+    print(f"preflight for {ROOT} (arch: {', '.join(arches)})")
 
     check_dockerfile_args()
-    check_versions_env()
-    if args.scope == "full":
-        check_apt(arches, args.strict_arm64)
-        check_python()
-    check_npm(args.scope)
-    if args.scope == "full":
-        check_assets()
+    check_manifest_pins()
+    check_apt(arches, args.strict_arm64)
+    check_python()
+    check_npm()
+    check_assets()
     check_selftest()
-    check_manifest_versions()
 
     print("\n== summary ==")
     if failures:

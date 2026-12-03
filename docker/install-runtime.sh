@@ -14,9 +14,9 @@ WITH_DOTNET="${WITH_DOTNET:-0}"
 WITH_SAGE="${WITH_SAGE:-0}"
 WITH_MOBILE="${WITH_MOBILE:-0}"
 WITH_RUST="${WITH_RUST:-0}"
-: "${PNPM_VERSION:?PNPM_VERSION is required (source docker/versions.env)}"
-: "${REA_VERSION:?REA_VERSION is required (source docker/versions.env)}"
-: "${CRAFT_VERSION:?CRAFT_VERSION is required (source docker/versions.env)}"
+: "${PNPM_VERSION:?PNPM_VERSION is required (from docker/MANIFEST.yaml)}"
+: "${REA_VERSION:?REA_VERSION is required (from docker/MANIFEST.yaml)}"
+: "${CRAFT_VERSION:?CRAFT_VERSION is required (from docker/MANIFEST.yaml)}"
 
 warn() { printf 'WARN: %s\n' "$*" >&2; }
 log() { printf '\n==> %s\n' "$*"; }

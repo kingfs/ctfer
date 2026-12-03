@@ -75,51 +75,41 @@ ctf-manifest json | jq               # 机器可读 JSON
 
 ## 发布流程
 
-发布分两级，由 `.github/workflows/release.yml` **一个 workflow** 完成
-“检测 → 构建 → 推送 → 打 tag”。这样 `GITHUB_TOKEN` 创建的 tag 不会再次触发
-workflow，也不会出现“tag 打了但镜像没发”的半成品。
+只有一条路径，由 `.github/workflows/release.yml` **一个 workflow** 完成
+“检测 → 构建 → 烟测 → 推送 → 打 tag”。所有版本号都钉在
+[`docker/MANIFEST.yaml`](docker/MANIFEST.yaml) 里，没有 `BASE_TAG`、没有增量基线
+镜像，也不需要第二个版本文件。
 
-### 1. 每日 harness patch（自动）
-
-每天 02:00（Asia/Shanghai）检查 npm registry 上 `pi` / `codex` / `dsh` 的
-`latest`。任意一个比 `docker/versions.env` 里的版本新，就：
-
-1. 把有更新的 harness 版本写入 `docker/versions.env` 和 `docker/MANIFEST.yaml`；
-2. 从 `BASE_TAG`（最近一次全量构建的 tag）出发，用 `docker/Dockerfile.patch`
-   只重装三个 harness；
-3. 在两个 native runner 上烟测；
-4. 推送 `vX.Y.(Z+1)` 多架构 manifest；
-5. 提交版本变更并打 tag。
-
-patch 镜像只多一个 harness 层，体积恒定，不会在旧 patch 上继续叠加。
-
-### 2. 手动全量（minor/major）
-
-需要刷新 apt/pip/npm/基础镜像等全部组件时，手动打一个 **minor/major** tag：
+### 1. 打 tag 即发布（手动，任意 `vX.Y.Z`）
 
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git push origin main
+git tag v0.4.1
+git push origin v0.4.1
 ```
 
-`vX.Y.0` / `vX.0.0` 会走 `docker/Dockerfile` 从头构建（约 40 分钟/架构），
-成功后把 `BASE_TAG` 更新为该 tag。也可以从 Actions 页面
-`workflow_dispatch`：
+workflow 会按 tag 当次提交里的 manifest 从 `docker/Dockerfile` 从头构建
+（约 40 分钟/架构），两个架构烟测通过后推送
+`vX.Y.Z`、`X.Y.Z`、`X.Y`、`X`、`latest`、`sha-<短 commit>`。
+
+### 2. 每日 harness 更新（自动）
+
+每天 02:00（Asia/Shanghai）检查 npm registry 上 `pi` / `codex` / `dsh` 的
+`latest`。任意一个比 manifest 里的版本新，就把新版本写回
+`docker/MANIFEST.yaml`，取 `vX.Y.(Z+1)`，在**同一个 run** 里构建、烟测、推送并
+打 tag（`GITHUB_TOKEN` 创建的 tag 不会再次触发 workflow）。
+
+也可以从 Actions 页面 `workflow_dispatch` 触发：
 
 | 输入 | 说明 |
 |---|---|
-| `mode=full` | 从头构建；`image_tag` 留空则自动取下一个 minor tag |
-| `mode=patch` | 强制走增量；`image_tag` 可指定 patch tag |
-| `mode=auto` | 只检测，有更新才 patch |
+| `image_tag` | 指定要发布的 tag；留空则取下一个 patch tag |
 | `dry_run` | 默认 `true`，只 plan + preflight，不构建/推送 |
 | `push_image` | 勾选后才发布最终多架构 tag |
-| `with_ghidra` | 全量构建是否包含 Ghidra |
-| `with_dotnet` / `with_sage` / `with_mobile` / `with_rust` | 全量构建的可选大工具链（默认 `0`） |
+| `with_ghidra` | 是否包含 Ghidra |
+| `with_dotnet` / `with_sage` / `with_mobile` / `with_rust` | 可选大工具链（默认 `0`） |
 
 > tag 必须打在 `main` 上；workflow 会校验 tag 是 `origin/main` 的祖先。
-> `BASE_TAG` 由全量发布成功后自动更新，patch 构建永远从它出发。
-
-推送的 tag 别名：`vX.Y.Z`、`X.Y.Z`、`X.Y`、`X`、`latest`、`sha-<短 commit>`。
 
 ### 仓库 Secrets
 
@@ -149,7 +139,7 @@ docker buildx build --platform linux/amd64 --load -t kingfs/ctfer:dev docker
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
-| `GO_VERSION` | 见 `docker/versions.env` | Go 官方 tarball 版本 |
+| `GO_VERSION` | `1.27.4` | Go 官方 tarball 版本 |
 | `WITH_GHIDRA` | `1` | Ghidra headless（约 1 GB 级） |
 | `WITH_PLAYWRIGHT` | `1` | Playwright headless Chromium |
 | `WITH_JAVA` | `1` | Temurin JDK 25 + jadx/apktool/ysoserial/dex2jar |
@@ -165,8 +155,8 @@ docker buildx build --platform linux/amd64 --load -t kingfs/ctfer:dev docker
 | `WITH_REA` | `1` | REA 逆向 MCP 服务器（`rea-agents`，约 +180 MiB） |
 | `WITH_CRAFT` | `1` | Craft Anything CLI（约 +150–250 MB，早期 alpha） |
 | `WITH_OCR` | `1` | ddddocr + onnxruntime（验证码 OCR，失败不阻塞） |
-| `REA_VERSION` / `CRAFT_VERSION` | 见 `docker/versions.env` | 两个 agent 逆向工具的钉版本 |
-| `PI_VERSION` / `CODEX_VERSION` / `DSH_VERSION` / `PNPM_VERSION` | 见 `docker/versions.env` | agent harness / pnpm 版本 |
+| `REA_VERSION` / `CRAFT_VERSION` | `docker/MANIFEST.yaml` | 两个 agent 逆向工具的钉版本（`rea` / `craft-anything`） |
+| `PI_VERSION` / `CODEX_VERSION` / `DSH_VERSION` / `PNPM_VERSION` | `docker/MANIFEST.yaml` | agent harness / pnpm 版本；发布时由 workflow 从 manifest 注入 |
 
 示例：不要 Ghidra，缩小体积：
 
@@ -209,13 +199,11 @@ CI 会打印镜像未压缩大小；Docker Hub 拉取时传输的是压缩层。
 ├── AGENTS.md                      # 仓库维护 agent 指南
 ├── docker/
 │   ├── Dockerfile                 # 多阶段构建
-│   ├── Dockerfile.patch           # patch：FROM 全量 tag，只重装 harness
-│   ├── versions.env               # 钉版本唯一事实源（含 BASE_TAG）
-│   ├── MANIFEST.yaml              # 机器可读组件清单（source of truth）
+│   ├── MANIFEST.yaml              # 机器可读组件清单 + 唯一钉版本事实源
 │   ├── ctf-manifest               # 清单查询 CLI（ctf-manifest）
 │   ├── ctf-capabilities           # 运行时能力验证（ctf-capabilities）
 │   ├── install-assets.sh          # GitHub Releases / 数据文件 / 知识库
-│   ├── install-harness.sh         # pi / codex / dsh 安装（full + patch 共用）
+│   ├── install-harness.sh         # pi / codex / dsh 安装
 │   ├── install-runtime.sh         # gem、wrapper、Playwright、pnpm、rea
 │   ├── verify-harness.sh          # 断言镜像内 harness 版本
 │   ├── requirements-tools.txt     # Python CTF 工具链（核心）

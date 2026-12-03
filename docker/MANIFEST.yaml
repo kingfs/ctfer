@@ -1,6 +1,6 @@
 schema_version: 1
 manifest_version: '1.0'
-updated: '2026-12-01'
+updated: '2026-12-03'
 image:
   name: kingfs/ctfer
   repository: https://github.com/kingfs/ctfer
@@ -35,19 +35,6 @@ image:
     UV_TOOL_BIN_DIR: /usr/local/bin
     SEMGREP_ENABLE_VERSION_CHECK: '0'
   default_build:
-    runtime_versions:
-      python: '3.12'
-      node: '24'
-      go: 1.27.4
-      java: Temurin 25
-      ruby: '3.2'
-      ghidra: '12.2'
-      playwright: '1.65'
-      pi: 1.5.2
-      codex: 0.170.0
-      dsh: 0.2.2-rc.1
-      pnpm: 12.21.0
-      bun: 1.4.4
     build_args:
       WITH_GHIDRA: '1'
       WITH_PLAYWRIGHT: '1'
@@ -63,8 +50,8 @@ notes:
 - Multi-arch linux/amd64 + linux/arm64. amd64 is the full target; arm64 lacks the
   32-bit x86 chain (gcc-multilib, libc6-dev-i386, wine32) plus pwninit, kerbrute,
   craft-anything and stegseek, which are amd64-only upstream or by nature.
-- Third-party CLI versions follow the upstream latest release at build time; runtime and agent versions are pinned in the
-  Dockerfile.
+- Every pinned version lives in the component list below (`categories.*.components[].version`);
+  it is the only source of truth and `scripts/plan-release.py` turns it into build args.
 - SageMath, .NET tooling, mobile dynamic tooling and Rust are opt-in build args (WITH_SAGE/WITH_DOTNET/WITH_MOBILE/WITH_RUST); Metasploit, GPU hashcat and Windows RE suites remain intentionally excluded (size/licensing/drivers).
 - No API keys, flags, or private tokens are baked into the image.
 - Tools marked optional may be absent in slim builds (WITH_* build args) or when an upstream download fails.

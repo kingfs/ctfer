@@ -1,24 +1,23 @@
 name: release
 
-# One workflow owns the whole release: detect -> build -> push -> tag.
+# One path for every release: build docker/Dockerfile from scratch, smoke test
+# both architectures, then publish the multi-arch image.
 #
-# Creating a tag with GITHUB_TOKEN does not trigger another workflow run, so the
-# daily job must build and tag in the same run. A tag pushed by a human still
-# starts this workflow; patch-level tags build incrementally from BASE_TAG,
-# minor/major tags rebuild from docker/Dockerfile.
+# docker/MANIFEST.yaml pins every version, so pushing a vX.Y.Z tag is the whole
+# release procedure: nothing else has to be prepared, bumped or kept in sync.
+#
+# The daily job checks npm for pi/codex/dsh. When something is newer it bumps the
+# manifest, mints the next patch tag and builds it in the same run, because a tag
+# created with GITHUB_TOKEN does not trigger another workflow run.
+
 on:
   schedule:
     # 02:00 Asia/Shanghai. GitHub may delay scheduled runs during peak times.
     - cron: "0 18 * * *"
   workflow_dispatch:
     inputs:
-      mode:
-        description: "auto: detect harness updates; patch: force incremental; full: rebuild from Dockerfile"
-        type: choice
-        options: [auto, patch, full]
-        default: auto
       image_tag:
-        description: "Release tag override (vX.Y.Z); empty = compute the next one"
+        description: "Release tag override (vX.Y.Z); empty = next patch tag"
         type: string
         default: ""
       dry_run:
@@ -30,7 +29,7 @@ on:
         type: boolean
         default: false
       with_ghidra:
-        description: "Include Ghidra in a full rebuild"
+        description: "Include Ghidra"
         type: choice
         options: ["1", "0"]
         default: "1"
@@ -73,16 +72,15 @@ jobs:
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       next_tag: ${{ steps.plan.outputs.next_tag }}
-      base_tag: ${{ steps.plan.outputs.base_tag }}
       pi: ${{ steps.plan.outputs.pi }}
       codex: ${{ steps.plan.outputs.codex }}
       dsh: ${{ steps.plan.outputs.dsh }}
+      pnpm: ${{ steps.plan.outputs.pnpm }}
+      rea: ${{ steps.plan.outputs.rea }}
+      craft: ${{ steps.plan.outputs.craft }}
+      go: ${{ steps.plan.outputs.go }}
       changed: ${{ steps.plan.outputs.changed }}
       reason: ${{ steps.plan.outputs.reason }}
-      go_version: ${{ steps.plan.outputs.go_version }}
-      pnpm_version: ${{ steps.plan.outputs.pnpm_version }}
-      rea_version: ${{ steps.plan.outputs.rea_version }}
-      craft_version: ${{ steps.plan.outputs.craft_version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -108,27 +106,27 @@ jobs:
           python-version: "3.12"
 
       - name: Install planner deps
-        run: python3 -m pip install packaging
+        run: python3 -m pip install packaging pyyaml
 
       - id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}
-          INPUT_MODE: ${{ inputs.mode || 'auto' }}
           INPUT_IMAGE_TAG: ${{ inputs.image_tag || '' }}
         run: python3 ./scripts/plan-release.py
 
+      # The planner may have bumped the manifest; the build jobs must consume
+      # that file, not the committed one.
       - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push'
         with:
           name: release-plan
-          path: |
-            docker/versions.env
-            docker/MANIFEST.yaml
-          if-no-files-found: ignore
+          path: docker/MANIFEST.yaml
+          if-no-files-found: error
 
   lint:
     name: lint
     needs: plan
-    if: needs.plan.outputs.mode != 'none'
+    if: needs.plan.outputs.mode == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -152,31 +150,26 @@ jobs:
               --build-arg PNPM_VERSION=0.0.0 \
               --build-arg REA_VERSION=0.0.0 \
               --build-arg CRAFT_VERSION=0.0.0 \
-              --build-arg BASE_TAG=v0.0.0 \
               --build-arg WITH_DOTNET=0 \
               --build-arg WITH_SAGE=0 \
               --build-arg WITH_MOBILE=0 \
               --build-arg WITH_RUST=0
-            docker buildx build --check --platform "${platform}" \
-              --file docker/Dockerfile.patch docker \
-              --build-arg BASE_IMAGE=ubuntu:24.04 \
-              --build-arg PI_VERSION=0.0.0 \
-              --build-arg CODEX_VERSION=0.0.0 \
-              --build-arg DSH_VERSION=0.0.0
           done
 
   preflight:
     name: preflight
     needs: plan
-    if: needs.plan.outputs.mode != 'none'
+    if: needs.plan.outputs.mode == 'release'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v4
+        if: github.event_name != 'push'
         with:
           name: release-plan
+          path: docker
 
       - uses: actions/setup-python@v5
         with:
@@ -187,83 +180,16 @@ jobs:
       - name: Install preflight deps
         run: python3 -m pip install --user pyyaml packaging
 
-      # Patch builds only need the npm pins + manifest consistency (~10s).
-      # Full builds keep the complete apt/python/assets gate.
-      - name: Preflight (harness scope)
-        if: needs.plan.outputs.mode == 'patch'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: ./scripts/preflight.py --scope harness
-
-      - name: Preflight (full)
-        if: needs.plan.outputs.mode == 'full'
+      - name: Preflight (amd64 + arm64)
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/preflight.py --arch both
 
-  build-patch:
-    name: build-patch-${{ matrix.arch }}
+  build:
+    name: build-${{ matrix.arch }}
     needs: [plan, lint, preflight]
     if: |
-      needs.plan.outputs.mode == 'patch' &&
-      !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-latest
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
-    env:
-      IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/ctfer
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: release-plan
-
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
-      # FROM the last full tag: only the harness layer is new, so the image
-      # size stays constant and only the changed layer is uploaded.
-      - name: Build patch image (${{ matrix.arch }})
-        uses: docker/build-push-action@v7
-        with:
-          context: docker
-          file: docker/Dockerfile.patch
-          platforms: linux/${{ matrix.arch }}
-          push: true
-          tags: ${{ env.IMAGE_NAME }}:build-${{ github.run_id }}-${{ matrix.arch }}
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.licenses=MIT
-            org.ctfer.base.tag=${{ needs.plan.outputs.base_tag }}
-            org.ctfer.harness.pi=${{ needs.plan.outputs.pi }}
-            org.ctfer.harness.codex=${{ needs.plan.outputs.codex }}
-            org.ctfer.harness.dsh=${{ needs.plan.outputs.dsh }}
-          build-args: |
-            BASE_IMAGE=${{ env.IMAGE_NAME }}:${{ needs.plan.outputs.base_tag }}
-            PI_VERSION=${{ needs.plan.outputs.pi }}
-            CODEX_VERSION=${{ needs.plan.outputs.codex }}
-            DSH_VERSION=${{ needs.plan.outputs.dsh }}
-          provenance: false
-          sbom: false
-
-  build-full:
-    name: build-full-${{ matrix.arch }}
-    needs: [plan, lint, preflight]
-    if: |
-      needs.plan.outputs.mode == 'full' &&
+      needs.plan.outputs.mode == 'release' &&
       !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     strategy:
       fail-fast: false
@@ -281,8 +207,10 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v4
+        if: github.event_name != 'push'
         with:
           name: release-plan
+          path: docker
 
       - uses: docker/setup-buildx-action@v4
 
@@ -291,7 +219,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build full image (${{ matrix.arch }})
+      - name: Build image (${{ matrix.arch }})
         uses: docker/build-push-action@v7
         with:
           context: docker
@@ -302,17 +230,16 @@ jobs:
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.plan.outputs.next_tag }}
             org.opencontainers.image.licenses=MIT
-            org.ctfer.release=full
           build-args: |
-            GO_VERSION=${{ needs.plan.outputs.go_version }}
+            GO_VERSION=${{ needs.plan.outputs.go }}
             PI_VERSION=${{ needs.plan.outputs.pi }}
             CODEX_VERSION=${{ needs.plan.outputs.codex }}
             DSH_VERSION=${{ needs.plan.outputs.dsh }}
-            PNPM_VERSION=${{ needs.plan.outputs.pnpm_version }}
-            REA_VERSION=${{ needs.plan.outputs.rea_version }}
-            CRAFT_VERSION=${{ needs.plan.outputs.craft_version }}
-            BASE_TAG=${{ needs.plan.outputs.next_tag }}
+            PNPM_VERSION=${{ needs.plan.outputs.pnpm }}
+            REA_VERSION=${{ needs.plan.outputs.rea }}
+            CRAFT_VERSION=${{ needs.plan.outputs.craft }}
             WITH_GHIDRA=${{ inputs.with_ghidra || '1' }}
             WITH_DOTNET=${{ inputs.with_dotnet || '0' }}
             WITH_SAGE=${{ inputs.with_sage || '0' }}
@@ -321,6 +248,8 @@ jobs:
             WITH_PLAYWRIGHT=1
             WITH_JAVA=1
             WITH_RUBY=1
+          # Reuse the layers from the last full build so a tag release stays
+          # close to incremental even though it always builds from the Dockerfile.
           cache-from: type=gha,scope=full-${{ matrix.arch }}
           cache-to: type=gha,mode=min,scope=full-${{ matrix.arch }},ignore-error=true
           provenance: false
@@ -328,11 +257,12 @@ jobs:
 
   smoke:
     name: smoke-${{ matrix.arch }}
-    needs: [plan, build-patch, build-full]
+    needs: [plan, build]
     if: |
-      always() && needs.plan.outputs.mode != 'none' &&
-      !(github.event_name == 'workflow_dispatch' && inputs.dry_run) &&
-      (needs.build-patch.result == 'success' || needs.build-full.result == 'success')
+      always() &&
+      needs.plan.outputs.mode == 'release' &&
+      needs.build.result == 'success' &&
+      !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
     strategy:
       fail-fast: false
       matrix:
@@ -354,8 +284,6 @@ jobs:
       - name: Smoke test (${{ matrix.arch }})
         env:
           PI_VERSION: ${{ needs.plan.outputs.pi }}
-          CODEX_VERSION: ${{ needs.plan.outputs.codex }}
-          DSH_VERSION: ${{ needs.plan.outputs.dsh }}
         run: |
           set -euo pipefail
           image="${IMAGE_NAME}:build-${GITHUB_RUN_ID}-${{ matrix.arch }}"
@@ -370,8 +298,13 @@ jobs:
   publish:
     name: publish-multiarch
     needs: [plan, smoke]
+    # always() is required: a skip anywhere upstream otherwise cascades through
+    # needs and skips this job even though its direct dependencies succeeded.
+    # The explicit checks below keep the gate strict.
     if: |
-      needs.plan.outputs.mode != 'none' &&
+      always() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.mode == 'release' &&
       needs.smoke.result == 'success' &&
       (github.event_name != 'workflow_dispatch' || (inputs.push_image && !inputs.dry_run))
     runs-on: ubuntu-latest
@@ -412,7 +345,9 @@ jobs:
     name: finalize
     needs: [plan, publish]
     if: |
-      needs.plan.outputs.mode != 'none' &&
+      always() &&
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.mode == 'release' &&
       needs.publish.result == 'success' &&
       (github.event_name != 'workflow_dispatch' || (inputs.push_image && !inputs.dry_run))
     runs-on: ubuntu-latest
@@ -429,41 +364,29 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
-      # For schedule/dispatch the plan job generated the version bump. For a
-      # human tag push the tag's commit already records the harness versions, so
-      # only BASE_TAG is refreshed on main (and only for a full build).
+      # A planner bump only exists in the artifact; a tag push already records
+      # its pins in the commit, so nothing is downloaded there.
       - uses: actions/download-artifact@v4
         if: github.event_name != 'push'
         with:
           name: release-plan
+          path: docker
 
-      - name: Commit version bump and tag
+      - name: Commit manifest bump and tag
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # A human push to main during the run would make the planned version
-          # bump stale; fail instead of reverting newer changes.
+          # A human push to main during the run would make the planned bump
+          # stale; fail instead of reverting newer changes.
           if [ "${{ github.event_name }}" != "push" ] \
              && [ "$(git rev-parse origin/main)" != "${GITHUB_SHA}" ]; then
             echo "::error::main moved during the release; re-run the workflow"
             exit 1
           fi
 
-          mode="${{ needs.plan.outputs.mode }}"
-          if [ "${mode}" = "full" ]; then
-            sed -i "s|^BASE_TAG=.*|BASE_TAG=${NEXT_TAG}|" docker/versions.env
-          fi
-
-          if [ "${{ github.event_name }}" = "push" ]; then
-            if [ "${mode}" = "full" ]; then
-              git add docker/versions.env
-            fi
-          else
-            git add docker/versions.env docker/MANIFEST.yaml
-          fi
-
+          git add docker/MANIFEST.yaml
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): ${NEXT_TAG}"
             git push origin HEAD:main

@@ -1,5 +1,11 @@
 # 两级发布策略：harness 日更（patch） + 定期全量（minor/major）
 
+> **已废弃（v0.4.1 起）。** 本文描述的 `BASE_TAG` + `Dockerfile.patch` 增量方案
+> 已被移除：`BASE_TAG` 需要人工/自动回写，一旦某次 `publish` 被跳过就会漂移，
+> 进而让后续 patch 从错误的基线构建。现在只有一条路径——任何 `vX.Y.Z` tag 都按
+> `docker/MANIFEST.yaml` 的钉版本从 `docker/Dockerfile` 全量构建并发布，日更也走
+> 同一条路径。下面保留原始分析作为历史记录。
+
 > 状态：已按最终决策实现（见 §0.1）；本文保留可行性分析过程，供后续调整参考。
 > 目标：每天自动检查 `pi` / `codex` / `dsh` 三个 harness，有更新就基于已有镜像做
 > **增量 patch 发布**；minor/major 时，从 `docker/Dockerfile` **全量重建**。

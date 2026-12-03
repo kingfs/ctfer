@@ -15,7 +15,7 @@
 
 ARG UBUNTU_IMAGE=ubuntu:24.04
 ARG NODE_IMAGE=node:24-bookworm-slim
-ARG GO_VERSION
+ARG GO_VERSION=1.27.4
 
 # ===========================================================================
 # 0) small shared base for network downloads
@@ -86,10 +86,9 @@ RUN chmod 0755 /usr/local/bin/install-assets.sh \
 FROM download-base AS golang
 
 ARG TARGETARCH
-ARG GO_VERSION
+ARG GO_VERSION=1.27.4
 
-RUN : "${GO_VERSION:?GO_VERSION is required (source docker/versions.env)}" \
- && case "${TARGETARCH}" in \
+RUN case "${TARGETARCH}" in \
       amd64) goarch=amd64 ;; \
       arm64) goarch=arm64 ;; \
       *) echo "unsupported TARGETARCH=${TARGETARCH}" >&2; exit 1 ;; \
@@ -154,7 +153,6 @@ ARG DSH_VERSION
 ARG PNPM_VERSION
 ARG REA_VERSION
 ARG CRAFT_VERSION
-ARG BASE_TAG
 # Optional large toolchains: off by default so the default image stays focused.
 ARG WITH_DOTNET=0
 ARG WITH_SAGE=0
@@ -316,7 +314,6 @@ RUN rm -f /usr/local/bin/npm /usr/local/bin/npx \
 # --- agent CLIs, wrappers, Playwright, final cleanup -----------------------
 COPY TOOLS.md /opt/ctf/TOOLS.md
 COPY MANIFEST.yaml /opt/ctf/MANIFEST.yaml
-COPY versions.env /opt/ctf/versions.env
 COPY fingerprints.md /opt/ctf/fingerprints.md
 COPY playbooks/ /opt/ctf/playbooks/
 COPY requirements-extra.txt /tmp/requirements-extra.txt
@@ -333,8 +330,6 @@ RUN chmod 0755 /opt/ctf/selftest.sh /usr/local/bin/ctfer-entrypoint \
               /usr/local/bin/ctf-manifest /usr/local/bin/ctf-capabilities \
               /usr/local/bin/install-runtime.sh \
               /usr/local/bin/install-harness.sh /opt/ctf/verify-harness.sh \
- && : "${BASE_TAG:?BASE_TAG is required (source docker/versions.env)}" \
- && sed -i "s|^BASE_TAG=.*|BASE_TAG=${BASE_TAG}|" /opt/ctf/versions.env \
  && { cat /opt/ctf/playbooks/README.md; \
       for f in /opt/ctf/playbooks/*.md; do \
         case "$f" in */README.md) continue;; esac; \
