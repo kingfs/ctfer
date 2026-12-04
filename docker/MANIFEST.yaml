@@ -1,6 +1,6 @@
 schema_version: 1
 manifest_version: '1.0'
-updated: '2026-12-03'
+updated: '2026-12-04'
 image:
   name: kingfs/ctfer
   repository: https://github.com/kingfs/ctfer
@@ -169,6 +169,7 @@ categories:
       - lsof
       - htop
       - file
+      - bwrap
     - name: text-utils
       kind: suite
       description: 文本/JSON/搜索/十六进制辅助工具。

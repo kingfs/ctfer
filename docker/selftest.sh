@@ -28,6 +28,7 @@ for t in python3 pip node npm pnpm bun go \
          sqlmap nikto whatweb gobuster ffuf feroxbuster httpx nuclei \
          subfinder katana jq yq rg fd file binwalk patchelf objdump readelf \
          strings socat nc curl git openssl sqlite3 steghide exiftool \
+         bwrap \
          smbclient rpcclient \
          gcc g++ make nasm r2 hashcat john gp ecm singular \
          checksec ROPgadget vol \

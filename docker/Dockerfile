@@ -211,6 +211,7 @@ RUN echo "wireshark-common wireshark-common/install-setuid boolean false" \
       unzip zip p7zip-full xz-utils zstd bzip2 gzip tar \
       netcat-openbsd ncat socat telnet net-tools dnsutils whois \
       traceroute iproute2 iputils-ping \
+      bubblewrap \
       build-essential make cmake pkg-config nasm \
       gdb gdb-multiarch gdbserver libc6-dbg strace ltrace rlwrap valgrind \
       binutils patchelf binwalk upx-ucl \
