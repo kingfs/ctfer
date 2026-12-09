@@ -1,6 +1,6 @@
 schema_version: 1
 manifest_version: '1.0'
-updated: '2026-12-05'
+updated: '2026-12-09'
 image:
   name: kingfs/ctfer
   repository: https://github.com/kingfs/ctfer
@@ -248,7 +248,7 @@ categories:
     - name: codex
       kind: harness
       description: OpenAI Codex CLI。
-      version: 0.174.0
+      version: 0.175.0
       commands:
       - codex
       package: '@openai/codex'
