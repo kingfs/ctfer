@@ -1,6 +1,6 @@
 schema_version: 1
 manifest_version: '1.0'
-updated: '2026-12-11'
+updated: '2026-12-12'
 image:
   name: kingfs/ctfer
   repository: https://github.com/kingfs/ctfer
@@ -240,7 +240,7 @@ categories:
     - name: pi
       kind: harness
       description: Pi 极简可扩展 agent harness。
-      version: 1.9.1
+      version: 1.10.0
       commands:
       - pi
       package: '@earendil-works/pi-coding-agent'
@@ -248,7 +248,7 @@ categories:
     - name: codex
       kind: harness
       description: OpenAI Codex CLI。
-      version: 0.177.1
+      version: 0.177.3
       commands:
       - codex
       package: '@openai/codex'
