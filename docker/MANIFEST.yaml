@@ -1,6 +1,6 @@
 schema_version: 1
 manifest_version: '1.0'
-updated: '2026-12-13'
+updated: '2026-12-14'
 image:
   name: kingfs/ctfer
   repository: https://github.com/kingfs/ctfer
@@ -256,7 +256,7 @@ categories:
     - name: dsh
       kind: harness
       description: DeepSeek Harness CLI，也提供 Web UI。
-      version: 0.2.2-rc.5
+      version: 0.3.0-rc.1
       commands:
       - dsh
       package: '@deepseek-ai/dsh'
