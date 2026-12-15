@@ -55,7 +55,7 @@ Agents should query the manifest before installing a replacement tool.
 |---|---|
 | `pi` | Pi coding agent (`@earendil-works/pi-coding-agent`) |
 | `codex` | OpenAI Codex CLI (`@openai/codex`) |
-| `dsh` | DeepSeek Harness (`@deepseek-ai/dsh`); `dsh web --host "$(hostname -i)" --port 3080 --no-open` (0.2.2 rejects `0.0.0.0`) |
+| `dsh` | DeepSeek Harness (`@deepseek-ai/dsh`); `dsh web --host "$(hostname -i)" --port 3080 --no-open` (DSH rejects `0.0.0.0`) |
 | `rea` / `rea-agents` | REA — reverse-engineering MCP server + CLI for native/JS/.NET/APK/firmware/PCAP; reuses Ghidra/JADX/binwalk/tshark |
 | `craft-anything-cli` | Craft Anything — pure-Rust RE engine + CLI/MCP (early alpha); complements, does not replace, Ghidra |
 

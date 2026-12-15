@@ -105,7 +105,7 @@ Search the knowledge bases with `rg` instead of guessing, e.g.
 serve its Web UI:
 
 ```sh
-# DSH 0.2.2+ rejects wildcard binds; bind the container's interface address.
+# DSH rejects wildcard binds; bind the container's interface address.
 dsh web --host "$(hostname -i | cut -d" " -f1)" --port 3080 --no-open
 ```
 

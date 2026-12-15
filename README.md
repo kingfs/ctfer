@@ -29,7 +29,7 @@ docker run --rm -it -v "$PWD:/work" -e OPENAI_API_KEY kingfs/ctfer:latest pi
 docker run --rm -it -v "$PWD:/work" -e OPENAI_API_KEY kingfs/ctfer:latest codex
 docker run --rm -it -v "$PWD:/work" -e DEEPSEEK_API_KEY kingfs/ctfer:latest dsh
 
-# DSH Web UI（DSH 0.2.2 拒绝 0.0.0.0，需绑定容器 eth0 地址后再用 -p 发布）
+# DSH Web UI（DSH 拒绝 0.0.0.0，需绑定容器 eth0 地址后再用 -p 发布）
 docker run --rm -p 3080:3080 -e DEEPSEEK_API_KEY \
   kingfs/ctfer:latest \
   bash -lc 'exec dsh web --host "$(hostname -i | cut -d" " -f1)" --port 3080 --no-open --public-url http://127.0.0.1:3080'
