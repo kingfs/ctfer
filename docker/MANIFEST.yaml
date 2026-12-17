@@ -256,7 +256,7 @@ categories:
     - name: dsh
       kind: harness
       description: DeepSeek Harness CLI，也提供 Web UI。
-      version: 0.3.0-rc.2
+      version: 0.3.0-rc.3
       commands:
       - dsh
       package: '@deepseek-ai/dsh'
